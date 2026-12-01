@@ -2289,8 +2289,8 @@ final class AppModel: ObservableObject {
         return service
     }
 
-    func addDevice(name: String, sshTarget: String, sessionName: String? = nil) {
-        let device = Device(name: name, kind: .ssh(target: sshTarget), sessionName: sessionName)
+    func addDevice(name: String, sshTarget: String, sessionName: String? = nil, usesMosh: Bool = false) {
+        let device = Device(name: name, kind: .ssh(target: sshTarget), sessionName: sessionName, usesMosh: usesMosh)
         devices.append(device)
         store.save(devices)
         startSession(device)
@@ -2393,12 +2393,17 @@ final class AppModel: ObservableObject {
 
     /// Renames a device and/or updates its SSH target (e.g. after an IP change)
     /// or the remote herdr session it talks to (issue #190).
-    func updateDevice(_ id: UUID, name: String, sshTarget: String, sessionName: String? = nil) {
+    /// `usesMosh` nil leaves the device's transport alone.
+    func updateDevice(
+        _ id: UUID, name: String, sshTarget: String, sessionName: String? = nil, usesMosh: Bool? = nil
+    ) {
         guard let index = devices.firstIndex(where: { $0.id == id }), !devices[index].isLocal else { return }
         let targetChanged = devices[index].sshTarget != sshTarget
         let session = Device.normalizedSessionName(sessionName)
         let sessionChanged = devices[index].sessionName != session
+        let moshChanged = usesMosh.map { $0 != devices[index].usesMosh } ?? false
         devices[index].name = name
+        if let usesMosh { devices[index].mosh = usesMosh ? true : nil }
         if targetChanged {
             removeSSHPassword(for: id)
             devices[index].kind = .ssh(target: sshTarget)
@@ -2412,6 +2417,11 @@ final class AppModel: ObservableObject {
             stopSession(id)
             startSession(devices[index])
             probeOSIfNeeded(devices[index])
+        } else if moshChanged {
+            // Same host and herdr server, so its results stay; the session is
+            // restarted only so new terminals are built with the new transport.
+            stopSession(id)
+            startSession(devices[index])
         }
         store.save(devices)
     }

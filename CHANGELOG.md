@@ -13,6 +13,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 - **Force a keyboard in ⌘K.** Settings → Appearance → *Force Keyboard* (off by default), with a dropdown of the keyboards installed on the Mac, starting on U.S. While ⌘K is open that keyboard is active, so you can search by name without switching layouts first; closing ⌘K puts your keyboard back. Off, Herdrm never switches keyboards.
 
+- **Run a device's terminals over mosh.** Add Device and Edit Device have *Use mosh* (off by default), per SSH device. Agents, terminals and standalone shells on that host then run over mosh, so they keep going through network changes and sleep instead of closing when the connection drops. Needs mosh on this Mac (`brew install mosh`) and `mosh-server` on the host, with UDP ports 60000–61000 open. The sidebar, machine stats and file transfer still use SSH. Mosh keeps no scrollback of its own, so scroll through herdr's.
+
 ### Changed
 
 - **⌘K lists agents by recency.** The agent you opened or whose status changed most recently comes first, instead of ordering by needs-input and unread first.

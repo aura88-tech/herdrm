@@ -1080,6 +1080,7 @@ struct AddDeviceSheet: View {
     @State private var transport: Transport = .ssh
     @State private var token = ""
     @State private var session = ""
+    @State private var usesMosh = false
 
     private var canAdd: Bool {
         switch transport {
@@ -1122,6 +1123,8 @@ struct AddDeviceSheet: View {
                         .foregroundStyle(Theme.textTertiary)
                     Spacer().frame(height: 8)
                     SSHSessionField(session: $session)
+                    Spacer().frame(height: 8)
+                    MoshToggle(usesMosh: $usesMosh)
                 } else {
                     SheetSectionLabel("TAILCAT TOKEN")
                     TextField("tcpGFwWCD…", text: $token)
@@ -1158,7 +1161,8 @@ struct AddDeviceSheet: View {
                         model.addDevice(
                             name: trimmedName.isEmpty ? (sessionName ?? trimmedTarget) : trimmedName,
                             sshTarget: trimmedTarget,
-                            sessionName: sessionName
+                            sessionName: sessionName,
+                            usesMosh: usesMosh
                         )
                     case .tailcat:
                         model.addTailcatDevice(
@@ -1177,6 +1181,23 @@ struct AddDeviceSheet: View {
             .padding(.vertical, 12)
         }
         .frame(width: 400)
+    }
+}
+
+/// Run an SSH device's terminals over mosh: they keep going through network
+/// changes and sleep. The sidebar still connects over SSH.
+struct MoshToggle: View {
+    @Binding var usesMosh: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Use mosh", isOn: $usesMosh)
+                .accessibilityIdentifier("device.useMosh")
+            Text("Keeps terminals running through network changes and sleep. Needs mosh on this Mac (brew install mosh) and mosh-server on the host, with UDP ports 60000–61000 open. The sidebar still connects over SSH.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -2331,6 +2352,7 @@ struct EditDeviceSheet: View {
     @State private var target = ""
     @State private var token = ""
     @State private var session = ""
+    @State private var usesMosh = false
 
     private var canSave: Bool {
         device.isTailcat
@@ -2374,6 +2396,8 @@ struct EditDeviceSheet: View {
                         .textFieldStyle(.roundedBorder)
                     Spacer().frame(height: 8)
                     SSHSessionField(session: $session, findSessions: findSessions)
+                    Spacer().frame(height: 8)
+                    MoshToggle(usesMosh: $usesMosh)
                 }
             }
             .padding(16)
@@ -2398,7 +2422,8 @@ struct EditDeviceSheet: View {
                             device.id,
                             name: trimmedName.isEmpty ? trimmedTarget : trimmedName,
                             sshTarget: trimmedTarget,
-                            sessionName: session
+                            sessionName: session,
+                            usesMosh: usesMosh
                         )
                     }
                     dismiss()
@@ -2416,6 +2441,7 @@ struct EditDeviceSheet: View {
             name = device.name
             target = device.sshTarget ?? ""
             session = device.sessionName ?? ""
+            usesMosh = device.usesMosh
             if device.isTailcat {
                 token = ((try? TailcatCredentialStore.token(for: device.id)) ?? nil) ?? ""
             }

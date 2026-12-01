@@ -23,6 +23,11 @@ public struct Device: Codable, Sendable, Identifiable, Equatable, Hashable {
     /// remote, issue #190); nil means the remote's default session. Local named
     /// sessions are discovered instead and use `socketPath`.
     public var sessionName: String?
+    /// Run this device's terminals over mosh. Stored as nil when off, so
+    /// devices.json is unchanged for everyone who doesn't use it.
+    public var mosh: Bool?
+
+    public var usesMosh: Bool { mosh ?? false }
 
     public init(
         id: UUID = UUID(),
@@ -30,7 +35,8 @@ public struct Device: Codable, Sendable, Identifiable, Equatable, Hashable {
         kind: Kind,
         socketPath: String? = nil,
         osID: String? = nil,
-        sessionName: String? = nil
+        sessionName: String? = nil,
+        usesMosh: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -38,6 +44,7 @@ public struct Device: Codable, Sendable, Identifiable, Equatable, Hashable {
         self.socketPath = socketPath
         self.osID = osID
         self.sessionName = Self.normalizedSessionName(sessionName)
+        self.mosh = usesMosh ? true : nil
     }
 
     /// A session name as stored: trimmed, with "" and herdr's reserved "default"
@@ -95,8 +102,9 @@ public struct Device: Codable, Sendable, Identifiable, Equatable, Hashable {
         switch kind {
         case .local: return isNamedSession ? "This Mac · session \(name)" : "This Mac · herdr.sock"
         case .ssh(let target):
-            if let sessionName { return "\(target) · session \(sessionName) · SSH" }
-            return "\(target) · SSH"
+            let transport = usesMosh ? "mosh" : "SSH"
+            if let sessionName { return "\(target) · session \(sessionName) · \(transport)" }
+            return "\(target) · \(transport)"
         case .tailcat: return "tailcat tunnel"
         }
     }

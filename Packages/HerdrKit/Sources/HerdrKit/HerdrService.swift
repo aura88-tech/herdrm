@@ -21,9 +21,16 @@ public actor HerdrService {
         )
     }
 
-    /// Seam for tests: injects the auto-start collaborator, nil turning it off.
-    init(device: Device, localServer: LocalHerdrServer?) {
+    /// Where `mosh` is, for a device that runs its terminals over it.
+    private let moshLookup: @Sendable () -> String?
+
+    /// Seam for tests: injects the auto-start collaborator, nil turning it off,
+    /// and where mosh is found.
+    init(device: Device, localServer: LocalHerdrServer?, moshPath: (@Sendable () -> String?)? = nil) {
         self.device = device
+        self.moshLookup = moshPath ?? {
+            Mosh.locate(inPATH: (ShellEnvironment.cached ?? .empty).launchEnvironment(binary: nil)["PATH"])
+        }
         if let target = device.sshTarget {
             self.tunnel = SSHTunnel(
                 target: target,
@@ -856,6 +863,12 @@ public actor HerdrService {
             environment.removeValue(forKey: "TERM")
             environment.removeValue(forKey: "COLUMNS")
             environment.removeValue(forKey: "LINES")
+            if let mosh = moshCommand(
+                target: target, authentication: authentication,
+                environment: environment, remoteCommand: nil
+            ) {
+                return mosh
+            }
             return TerminalCommand(
                 executable: "/usr/bin/ssh",
                 args: ["-tt"] + authentication.arguments + [
@@ -869,6 +882,50 @@ public actor HerdrService {
                 authorizationID: authentication.authorizationID
             )
         }
+    }
+
+    /// The terminal command for an SSH device that runs over mosh: the same
+    /// authentication and remote command as the ssh one, behind the mosh
+    /// wrapper. Nil for a device that doesn't use mosh (or a Windows host,
+    /// which attaches through its bridge). With mosh missing it is a command
+    /// that says how to get it, so the pane explains itself.
+    private nonisolated func moshCommand(
+        target: String,
+        authentication: SSHAuthenticationConfiguration,
+        environment: [String: String],
+        remoteCommand: String?
+    ) -> TerminalCommand? {
+        guard device.usesMosh, device.osID?.lowercased() != "windows" else { return nil }
+        guard let mosh = moshLookup() else {
+            return TerminalCommand(
+                executable: "/bin/sh",
+                args: ["-c", "echo \(Self.shellQuoted(Mosh.installHint)); exit 1"],
+                environment: [:],
+                authorizationID: nil
+            )
+        }
+        var environment = environment
+        // mosh-client refuses to start without a UTF-8 locale, and a GUI app has none.
+        let locale = environment["LC_ALL"] ?? environment["LC_CTYPE"] ?? environment["LANG"]
+        if locale?.uppercased().contains("UTF-8") != true {
+            environment["LANG"] = "en_US.UTF-8"
+            environment.removeValue(forKey: "LC_ALL")
+            environment.removeValue(forKey: "LC_CTYPE")
+        }
+        return TerminalCommand(
+            executable: mosh,
+            args: Mosh.arguments(
+                sshExecutable: "/usr/bin/ssh",
+                sshArguments: authentication.arguments + [
+                    "-o", "StrictHostKeyChecking=accept-new",
+                    "-o", "ConnectTimeout=10",
+                ],
+                target: target,
+                remoteCommand: remoteCommand
+            ),
+            environment: environment,
+            authorizationID: authentication.authorizationID
+        )
     }
 
     /// Shell fragment that picks the herdr binary to attach with. herdr's attach
@@ -994,6 +1051,12 @@ public actor HerdrService {
             environment.removeValue(forKey: "TERM")
             environment.removeValue(forKey: "COLUMNS")
             environment.removeValue(forKey: "LINES")
+            if let mosh = moshCommand(
+                target: target, authentication: authentication,
+                environment: environment, remoteCommand: script
+            ) {
+                return mosh
+            }
             return TerminalCommand(
                 executable: "/usr/bin/ssh",
                 args: ["-tt"] + authentication.arguments + [

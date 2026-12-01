@@ -2769,6 +2769,38 @@
         }
       }
     },
+    "Use mosh": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use mosh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用 mosh"
+          }
+        }
+      }
+    },
+    "Keeps terminals running through network changes and sleep. Needs mosh on this Mac (brew install mosh) and mosh-server on the host, with UDP ports 60000–61000 open. The sidebar still connects over SSH.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keeps terminals running through network changes and sleep. Needs mosh on this Mac (brew install mosh) and mosh-server on the host, with UDP ports 60000–61000 open. The sidebar still connects over SSH."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让终端在网络切换和休眠后继续运行。需要本机安装 mosh（brew install mosh），主机上需有 mosh-server，并开放 UDP 端口 60000–61000。侧边栏仍通过 SSH 连接。"
+          }
+        }
+      }
+    },
     "Language": {
       "localizations": {
         "en": {
