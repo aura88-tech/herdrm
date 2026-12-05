@@ -9,6 +9,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### Added
 
+- **Quick Look in Files.** Select files in either pane and press Space, or click the Quick Look button in the pane header, to preview them in the system's Quick Look window; Space again closes it, and changing the selection updates it. A remote file is first copied into the system cache (the first one opens the preview, the rest join it); Space while it downloads cancels. Files over 100 MB are skipped, and the cache is emptied at launch and quit.
+
 - **Pin agents to the top of the list.** Right-click an agent → *Pin Agent*. Pinned agents list first in the Agents section, across every space and device, with a pin beside their name; *Unpin Agent* puts one back. Everything else keeps its order, and dragging works as before. Pins are remembered between launches.
 
 - **Force a keyboard in ⌘K.** Settings → Appearance → *Force Keyboard* (off by default), with a dropdown of the keyboards installed on the Mac, starting on U.S. While ⌘K is open that keyboard is active, so you can search by name without switching layouts first; closing ⌘K puts your keyboard back. Off, Herdrm never switches keyboards.
@@ -24,11 +26,11 @@ the Sparkle update description — a release without a section here fails CI.
 
 - **⌘K no longer lags on every keystroke.** The result list drew every row on each keypress and re-read the icon files from disk; it now draws only visible rows and caches the icons.
 
+- **⌘V of an image works in a session where you started Claude by hand.** A session opened as a shell and then running Claude was treated as a plain terminal, so an image on the clipboard pasted nothing. It now follows herdr's agent for that pane (Claude gets the clipboard on this Mac, or the image is uploaded and its path typed on a remote host). A pane with no agent at all also takes the image as a path instead of silently doing nothing, unless the clipboard has text to paste.
+
 ## [0.7.4] - 2026-11-13
 
 ### Added
-
-- **Quick Look in Files.** Select files in either pane and press Space, or click the Quick Look button in the pane header, to preview them in the system's Quick Look window; Space again closes it, and changing the selection updates it. A remote file is first copied into the system cache (the first one opens the preview, the rest join it); Space while it downloads cancels. Files over 100 MB are skipped, and the cache is emptied at launch and quit.
 
 - **Terminal themes.** Settings → Terminal → *Theme* picks from 485 built-in themes (iTerm2-Color-Schemes), any theme in `~/.config/ghostty/themes`, or a Ghostty theme file you import. The terminal previews a theme as soon as you pick it, and the area around the terminal takes the theme's background. *HerdrM Default* keeps the current palette, which follows light/dark mode. *Import from Ghostty…* now also brings over the `theme` from your Ghostty config. ([#77](https://github.com/missuo/herdrm/issues/77))
 
