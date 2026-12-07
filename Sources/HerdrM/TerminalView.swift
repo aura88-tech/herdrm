@@ -1777,29 +1777,30 @@ final class LineBreakTerminalView: AppTerminalView {
         trimsAgentGutter ? AgentSelectionText.trimmingGutter(selection) : selection
     }
 
-    /// Copy-on-select: Ghostty writes the raw selection to the pasteboard on release,
-    /// with no hook to change it, so once it has, the trimmed text replaces it. Only when
-    /// the pasteboard holds exactly the raw selection Ghostty just wrote, never over
-    /// something the user copied meanwhile.
+    /// Copy-on-select: Ghostty writes the pasteboard itself on release, with no hook to change
+    /// what it writes (and it formats the text, e.g. trims trailing spaces, so the result is not
+    /// `readSelection()`'s). Once the pasteboard has changed because of this release, the
+    /// gutter comes off the text that is in it. The write may land a moment after the release,
+    /// so it is watched for briefly.
     private func trimGutterOfSelectionCopiedOnRelease(pasteboardChangeCount before: Int) {
         guard trimsAgentGutter, copiesOnSelect else { return }
         func attempt(_ remaining: Int) {
             let pasteboard = NSPasteboard.general
-            if pasteboard.changeCount != before,
-               let selection = attachedSurface?.readSelection(), !selection.isEmpty,
-               pasteboard.string(forType: .string) == selection {
-                let trimmed = copiedText(for: selection)
-                if trimmed != selection {
-                    pasteboard.clearContents()
-                    pasteboard.setString(trimmed, forType: .string)
+            if pasteboard.changeCount != before {
+                if let copied = pasteboard.string(forType: .string) {
+                    let trimmed = AgentSelectionText.trimmingGutter(copied)
+                    if trimmed != copied {
+                        pasteboard.clearContents()
+                        pasteboard.setString(trimmed, forType: .string)
+                    }
                 }
                 return
             }
             guard remaining > 0 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { attempt(remaining - 1) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { attempt(remaining - 1) }
         }
         // After the write Ghostty queued during this release.
-        DispatchQueue.main.async { attempt(3) }
+        DispatchQueue.main.async { attempt(10) }
     }
 
     static func firstURL(in text: String) -> URL? {
