@@ -9,6 +9,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### Fixed
 
+- **Copying from an agent's pane no longer puts two spaces before every line.** Claude Code draws its answers two columns in, and the selection carried that gutter along. Copying (⌘C, the context menu and copy on select) now drops it, keeping nesting in lists and code; a marker line or a selection begun mid-line is left as is. Only panes where herdr sees Claude are affected, and only when the selection copies, never what is on screen.
+
 - **⌘V of an image works in a session where you started Claude by hand.** A session opened as a shell and then running Claude was treated as a plain terminal, so an image on the clipboard pasted nothing. It now follows herdr's agent for that pane (Claude gets the clipboard on this Mac, or the image is uploaded and its path typed on a remote host). A pane with no agent at all also takes the image as a path instead of silently doing nothing, unless the clipboard has text to paste.
 
 ## [0.7.4] - 2026-11-13
