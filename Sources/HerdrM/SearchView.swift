@@ -26,19 +26,18 @@ struct SearchSheet: View {
     }
 
     private func computeResults() -> [Result] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let agents = model.devices.flatMap { device in
             model.session(device.id).agents.map { model.agentEntry(device: device, agent: $0) }
         }.filter { entry in
-            q.isEmpty || entry.title.lowercased().contains(q)
+            NameMatch.matches(query: query, in: entry.title)
         }
         let spaces = model.devices.flatMap { device in
             model.session(device.id).workspaces.map { AppModel.SpaceEntry(device: device, workspace: $0) }
         }.filter { entry in
-            q.isEmpty || entry.workspace.label.lowercased().contains(q)
+            NameMatch.matches(query: query, in: entry.workspace.label)
         }
         let terminals = model.devices.flatMap { model.terminalEntries(for: $0) }.filter { entry in
-            q.isEmpty || entry.title.lowercased().contains(q)
+            NameMatch.matches(query: query, in: entry.title)
         }
         // Sidebar follows herdr tab order so drag-reorder sticks. ⌘K lists
         // agents by recency: the one opened or changed last comes first.
