@@ -199,6 +199,15 @@ struct SidebarView: View {
                     // Centred, so the row clears the pinned section header.
                     proxy.scrollTo(row, anchor: .center)
                 }
+                .onChange(of: model.pinReveal) { _, reveal in
+                    guard let reveal else { return }
+                    // After the list has been reordered, so the row is where it is going.
+                    DispatchQueue.main.async {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(SidebarScrollID.pane(reveal.ref, inSpaceTree: false), anchor: .center)
+                        }
+                    }
+                }
                 .onChange(of: spacesExpanded) { _, expanded in
                     // Re-show the reveal row when it is one of the rows just expanded.
                     if expanded, let row = revealRow(spaceRevealTarget), row.isInSpacesSection {

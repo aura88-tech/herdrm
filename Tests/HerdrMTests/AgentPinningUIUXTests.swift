@@ -130,4 +130,56 @@ final class AgentPinningUIUXTests: XCTestCase {
 
         XCTAssertEqual(model.agentsByRecency(refreshed).map(\.title).first, "Agent 1")
     }
+
+    // MARK: - Scrolling to the pinned agent
+
+    func testPinningAskForTheAgentToBeRevealedAndUnpinningDoesNot() throws {
+        let sidebar = try SidebarHarness(spaces: 1, agents: 3, pinnedHeaders: false)
+        let model = sidebar.model
+        let device = try XCTUnwrap(model.devices.first)
+        let entry = try XCTUnwrap(model.session(device.id).agents.last.map { model.agentEntry(device: device, agent: $0) })
+        XCTAssertNil(model.pinReveal)
+
+        model.togglePin(entry)
+        XCTAssertEqual(model.pinReveal?.ref, entry.ref)
+        let first = try XCTUnwrap(model.pinReveal)
+
+        model.togglePin(entry)   // unpin
+        XCTAssertEqual(model.pinReveal, first, "unpinning asks for nothing")
+
+        model.togglePin(entry)   // pin again
+        XCTAssertGreaterThan(try XCTUnwrap(model.pinReveal).generation, first.generation)
+    }
+
+    /// What the menu's Pin / Unpin item calls.
+    private func togglePin(_ title: String, in sidebar: SidebarHarness) throws {
+        let model = sidebar.model
+        let device = try XCTUnwrap(model.devices.first)
+        let agent = try XCTUnwrap(model.session(device.id).agents.first { $0.title(tabLabel: nil) == title })
+        model.togglePin(model.agentEntry(device: device, agent: agent))
+        sidebar.settleSidebar()
+    }
+
+    func testPinningAnAgentFromTheBottomScrollsTheListToItsNewPlace() throws {
+        let sidebar = try SidebarHarness(spaces: 1, agents: 14, pinnedHeaders: false)
+        sidebar.scroll(.bottom)
+        let bottom = sidebar.scrollOffset
+        XCTAssertGreaterThan(bottom, 100, "the list must be long enough to scroll")
+
+        try togglePin("Agent 13", in: sidebar)
+
+        XCTAssertLessThan(sidebar.scrollOffset, bottom - 50, "the pinned agent moved to the top; the list followed")
+    }
+
+    func testUnpinningDoesNotScrollTheList() throws {
+        let sidebar = try SidebarHarness(spaces: 1, agents: 14, pinnedHeaders: false)
+        sidebar.scroll(.bottom)
+        try togglePin("Agent 13", in: sidebar)
+        sidebar.scroll(.offset(60))
+        let before = sidebar.scrollOffset
+
+        try togglePin("Agent 13", in: sidebar)
+
+        XCTAssertEqual(sidebar.scrollOffset, before, accuracy: 1)
+    }
 }

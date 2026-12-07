@@ -851,11 +851,20 @@ final class AppModel: ObservableObject {
 
     func isPinned(_ entry: AgentEntry) -> Bool { pinnedAgents.contains(entry.id) }
 
+    /// Set when an agent is pinned, so the sidebar scrolls to the agent's new place at the top
+    /// of the list. Unpinning leaves it alone: the agent just drops back where it was.
+    struct PinReveal: Equatable {
+        let ref: PaneRef
+        let generation: Int
+    }
+    @Published private(set) var pinReveal: PinReveal?
+
     func togglePin(_ entry: AgentEntry) {
         if pinnedAgents.contains(entry.id) {
             pinnedAgents.remove(entry.id)
         } else {
             pinnedAgents.insert(entry.id)
+            pinReveal = PinReveal(ref: entry.ref, generation: (pinReveal?.generation ?? 0) + 1)
         }
         sidebarDefaults.set(Array(pinnedAgents).sorted(), forKey: Self.pinnedAgentsKey)
     }
