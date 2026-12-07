@@ -17,6 +17,7 @@ the Sparkle update description — a release without a section here fails CI.
 
 - **⌘K lists agents by recency.** The agent you opened or whose status changed most recently comes first, instead of ordering by needs-input and unread first.
 - **⌘K searches names only.** It matches an agent's, terminal's or space's name, no longer its folder, device, space or agent kind.
+- **⌘K matches by word.** `ckl pi` now finds `ckl-pi`: a space, dash, underscore, dot, slash and colon separate words alike, and every word you type has to appear in the name, in any order.
 
 ### Fixed
 
