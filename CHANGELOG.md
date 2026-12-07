@@ -24,7 +24,7 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### Fixed
 
-- **Copying from an agent's pane no longer puts two spaces before every line.** Claude Code draws its answers two columns in, and the selection carried that gutter along. Copying (⌘C, the context menu and copy on select) now drops it, keeping nesting in lists and code; a marker line or a selection begun mid-line is left as is. Only panes where herdr sees Claude are affected, and only when the selection copies, never what is on screen.
+- **Copying from an agent's pane no longer puts two spaces before every line.** Claude Code draws its answers two columns in, and the selection carried that gutter along. Copying (⌘C, the context menu and copy on select) now drops it, keeping nesting in lists and code; a marker line or a selection begun mid-line is left as is. A quoted passage (lines behind Claude's `▎` bar) loses the bar too, when the selection starts on a quote line. Only panes where herdr sees Claude are affected, and only when the selection copies, never what is on screen.
 
 - **⌘K no longer lags on every keystroke.** The result list drew every row on each keypress and re-read the icon files from disk; it now draws only visible rows and caches the icons.
 

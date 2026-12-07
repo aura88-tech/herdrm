@@ -67,4 +67,63 @@ final class AgentSelectionTextTests: XCTestCase {
         """
         XCTAssertEqual(trimmed(copied), expected)
     }
+
+    // MARK: - Quote bars
+
+    func testAQuotedSelectionLosesTheBarOnEveryLine() {
+        let copied = "▎ first line\n▎ second line\n▎ third"
+        XCTAssertEqual(trimmed(copied), "first line\nsecond line\nthird")
+    }
+
+    func testTheBarAfterLeadingSpacesCountsToo() {
+        XCTAssertEqual(trimmed("  ▎ one\n  ▎ two"), "one\ntwo")
+        XCTAssertEqual(trimmed("▎ one\n  ▎ two"), "one\ntwo")
+    }
+
+    func testBulletsInsideAQuoteKeepTheirDash() {
+        XCTAssertEqual(trimmed("▎ A stack:\n▎ - one;\n▎ - two."), "A stack:\n- one;\n- two.")
+    }
+
+    func testAnEmptyQuotedLineBecomesEmpty() {
+        XCTAssertEqual(trimmed("▎ a\n▎\n▎ b"), "a\n\nb")
+    }
+
+    func testOnlyOneSpaceAfterTheBarIsRemoved() {
+        XCTAssertEqual(trimmed("▎ a\n▎   indented"), "a\n  indented")
+    }
+
+    func testLinesWithoutTheBarInAQuotedSelectionStillLoseTheGutter() {
+        XCTAssertEqual(trimmed("▎ quoted\n\n  plain answer"), "quoted\n\nplain answer")
+    }
+
+    func testABarOnlyLaterInTheSelectionIsLeftAlone() {
+        // The rule keys on the first line: a bar further down is part of the text.
+        XCTAssertEqual(trimmed("intro\n▎ not a quote start"), "intro\n▎ not a quote start")
+    }
+
+    func testABarInTheMiddleOfALineIsLeftAlone() {
+        XCTAssertEqual(trimmed("▎ a ▎ b\n▎ c"), "a ▎ b\nc")
+    }
+
+    func testThePastedQuoteFromClaude() {
+        let copied = """
+        ▎ A simulation stack forged for each customer's physical system:
+        ▎ - for the system the customer chooses, we build a dedicated stack: nanometre physics → micrometre components →
+        ▎ circuit;
+        ▎ - already shown in MIND-MATTER: a per-device surrogate trained in 14 s.
+        """
+        let expected = """
+        A simulation stack forged for each customer's physical system:
+        - for the system the customer chooses, we build a dedicated stack: nanometre physics → micrometre components →
+        circuit;
+        - already shown in MIND-MATTER: a per-device surrogate trained in 14 s.
+        """
+        XCTAssertEqual(trimmed(copied), expected)
+    }
+
+    func testAQuoteWithTheGutterBeforeEveryBar() {
+        // As it sits on screen: two columns in, then the bar.
+        let copied = "  ▎ A stack:\n  ▎ - one;\n  ▎ circuit;\n  ▎ - two."
+        XCTAssertEqual(trimmed(copied), "A stack:\n- one;\ncircuit;\n- two.")
+    }
 }
