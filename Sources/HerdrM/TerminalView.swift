@@ -709,6 +709,8 @@ final class LineBreakTerminalView: AppTerminalView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let pasteboardChangeCount = NSPasteboard.general.changeCount
+        defer { trimGutterOfSelectionCopiedOnRelease(pasteboardChangeCount: pasteboardChangeCount) }
         if pendingLinkClick != nil {
             defer { pendingLinkClick = nil }
             super.mouseUp(with: self.event(event, for: .local))
@@ -1767,7 +1769,37 @@ final class LineBreakTerminalView: AppTerminalView {
         }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        return pasteboard.setString(selection, forType: .string)
+        return pasteboard.setString(copiedText(for: selection), forType: .string)
+    }
+
+    /// An agent's pane carries its own gutter in front of every line; copies leave it behind.
+    private func copiedText(for selection: String) -> String {
+        trimsAgentGutter ? AgentSelectionText.trimmingGutter(selection) : selection
+    }
+
+    /// Copy-on-select: Ghostty writes the raw selection to the pasteboard on release,
+    /// with no hook to change it, so once it has, the trimmed text replaces it. Only when
+    /// the pasteboard holds exactly the raw selection Ghostty just wrote, never over
+    /// something the user copied meanwhile.
+    private func trimGutterOfSelectionCopiedOnRelease(pasteboardChangeCount before: Int) {
+        guard trimsAgentGutter, copiesOnSelect else { return }
+        func attempt(_ remaining: Int) {
+            let pasteboard = NSPasteboard.general
+            if pasteboard.changeCount != before,
+               let selection = attachedSurface?.readSelection(), !selection.isEmpty,
+               pasteboard.string(forType: .string) == selection {
+                let trimmed = copiedText(for: selection)
+                if trimmed != selection {
+                    pasteboard.clearContents()
+                    pasteboard.setString(trimmed, forType: .string)
+                }
+                return
+            }
+            guard remaining > 0 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { attempt(remaining - 1) }
+        }
+        // After the write Ghostty queued during this release.
+        DispatchQueue.main.async { attempt(3) }
     }
 
     static func firstURL(in text: String) -> URL? {
@@ -1873,6 +1905,10 @@ final class LineBreakTerminalView: AppTerminalView {
     // MARK: Paste and attachments
 
     var attachmentCapabilities: AgentAttachmentCapabilities?
+    /// The pane runs an agent that indents its own text; copies drop that gutter.
+    var trimsAgentGutter = false
+    /// Settings → Terminal → copy on select, which writes the pasteboard on release.
+    var copiesOnSelect = true
     var attachmentDeviceKind: Device.Kind = .local
     var attachmentService: HerdrService?
     var onAttachmentError: ((String) -> Void)?
@@ -2412,6 +2448,8 @@ struct AttachTerminalView: NSViewRepresentable {
         view.onAttachmentError = onAttachmentError
         view.onAttachmentUploadingChanged = onAttachmentUploadingChanged
         view.thumbnailsEnabled = agentKind == "claude"
+        view.trimsAgentGutter = agentKind == "claude"
+        view.copiesOnSelect = copyOnSelect
     }
 
     static func dismantleNSView(_ nsView: LineBreakTerminalView, coordinator: Coordinator) {
