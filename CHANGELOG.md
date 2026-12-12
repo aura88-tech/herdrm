@@ -9,7 +9,7 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### Added
 
-- **Pin agents to the top of the list.** Right-click an agent → *Pin Agent*. Pinned agents list first in the Agents section, across every space and device, with a pin beside their name; *Unpin Agent* puts one back. Everything else keeps its order, and dragging works as before. Pinning scrolls the list to the agent's new place at the top (unpinning does not scroll). Pins are remembered between launches.
+- **Pin agents to the top of the list.** Right-click an agent → *Pin Agent*. Pinned agents list first in the Agents section, across every space and device, with a pin beside their name; *Unpin Agent* puts one back. Everything else keeps its order, and dragging works as before. A new pin goes below the others, and you can drag pinned agents into any order, across spaces and devices (the order is kept on this Mac; herdr's tab order is untouched). A pinned and an unpinned agent do not swap places by dragging; use the menu. Pinning scrolls the list to the agent's new place (unpinning does not scroll). Pins are remembered between launches.
 
 - **Force a keyboard in ⌘K.** Settings → Appearance → *Force Keyboard* (off by default), with a dropdown of the keyboards installed on the Mac, starting on U.S. While ⌘K is open that keyboard is active, so you can search by name without switching layouts first; closing ⌘K puts your keyboard back. Off, Herdrm never switches keyboards.
 

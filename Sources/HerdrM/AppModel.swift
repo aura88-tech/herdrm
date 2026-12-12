@@ -460,6 +460,7 @@ final class AppModel: ObservableObject {
         self.attentionDefaults = attentionDefaults
         self.sidebarDefaults = sidebarDefaults
         pinnedAgents = Set(sidebarDefaults.stringArray(forKey: Self.pinnedAgentsKey) ?? [])
+        pinnedOrder = sidebarDefaults.stringArray(forKey: Self.pinnedOrderKey) ?? []
         agentActivity = AgentActivity.load(from: sidebarDefaults)
         let attention = AgentAttentionState.load(from: attentionDefaults)
         savedAttention = attention
@@ -845,6 +846,11 @@ final class AppModel: ObservableObject {
     /// a few bytes and never match a row.
     @Published private(set) var pinnedAgents: Set<String> = []
     static let pinnedAgentsKey = "sidebar.pinnedAgents"
+    /// The pinned agents in the order they are shown, set by pinning (new ones go last) and by
+    /// dragging. Kept apart from `pinnedAgents` so lists saved before it existed still load:
+    /// an id missing here sorts after the listed ones.
+    @Published private(set) var pinnedOrder: [String] = []
+    static let pinnedOrderKey = "sidebar.pinnedOrder"
 
     /// When each agent was last opened or changed, for ⌘K's recency order.
     private var agentActivity = AgentActivity()
@@ -862,11 +868,54 @@ final class AppModel: ObservableObject {
     func togglePin(_ entry: AgentEntry) {
         if pinnedAgents.contains(entry.id) {
             pinnedAgents.remove(entry.id)
+            pinnedOrder.removeAll { $0 == entry.id }
         } else {
+            // Settle the order as it is on screen first, so the new pin goes below all of it.
+            pinnedOrder = settledPinnedOrder().filter { $0 != entry.id } + [entry.id]
             pinnedAgents.insert(entry.id)
             pinReveal = PinReveal(ref: entry.ref, generation: (pinReveal?.generation ?? 0) + 1)
         }
+        savePins()
+    }
+
+    private func savePins() {
         sidebarDefaults.set(Array(pinnedAgents).sorted(), forKey: Self.pinnedAgentsKey)
+        sidebarDefaults.set(pinnedOrder, forKey: Self.pinnedOrderKey)
+    }
+
+    /// `pinnedOrder` plus the pinned agents it does not list yet (saved before the order
+    /// existed), in the order the sidebar shows them.
+    private func settledPinnedOrder() -> [String] {
+        let shown = agentSectionRows.compactMap(\.agent).map(\.id).filter { pinnedAgents.contains($0) }
+        return pinnedOrder + shown.filter { !pinnedOrder.contains($0) }
+    }
+
+    /// The pinned ids in the tab a row belongs to (the agent and what is split off it),
+    /// as the sidebar shows them; empty when the tab has no pinned agent.
+    private func pinnedIDs(inTabOf entry: AgentEntry) -> [String] {
+        let rows = agentSectionRows
+        guard var start = rows.firstIndex(where: { $0.agent?.id == entry.id }) else { return [] }
+        while start > 0, rows[start].indent > 0 { start -= 1 }
+        var end = start + 1
+        while end < rows.count, rows[end].indent > 0 { end += 1 }
+        return rows[start..<end].compactMap(\.agent).map(\.id).filter { pinnedAgents.contains($0) }
+    }
+
+    /// Whether dropping `source` on `target` may do anything: pinned agents order among
+    /// themselves and the rest among themselves; pinning goes through the menu.
+    func canDropAgent(_ source: AgentEntry, onto target: AgentEntry) -> Bool {
+        pinnedIDs(inTabOf: source).isEmpty == pinnedIDs(inTabOf: target).isEmpty
+    }
+
+    private func movePinned(_ source: AgentEntry, onto target: AgentEntry, placeAfter: Bool) {
+        guard let order = PinnedOrder.moving(
+            pinnedIDs(inTabOf: source),
+            onto: pinnedIDs(inTabOf: target),
+            placeAfter: placeAfter,
+            in: settledPinnedOrder()
+        ) else { return }
+        withAnimation(.easeInOut(duration: 0.2)) { pinnedOrder = order }
+        savePins()
     }
 
     func recordActivity(on entry: AgentEntry, at date: Date = Date()) {
@@ -988,7 +1037,14 @@ final class AppModel: ObservableObject {
         let isPinned: ([SidebarRow]) -> Bool = { block in
             block.contains { $0.agent.map(self.isPinned) ?? false }
         }
-        return (blocks.filter(isPinned) + blocks.filter { !isPinned($0) }).flatMap { $0 }
+        // A pinned tab ranks by its best-placed pinned agent; ties keep the sidebar's order.
+        let rank: ([SidebarRow]) -> Int = { block in
+            block.compactMap { $0.agent.flatMap { self.isPinned($0) ? PinnedOrder.rank(of: $0.id, in: self.pinnedOrder) : nil } }.min() ?? Int.max
+        }
+        let pinned = blocks.enumerated().filter { isPinned($0.element) }
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .map(\.element)
+        return (pinned + blocks.filter { !isPinned($0) }).flatMap { $0 }
     }
     /// The Terminals section: shell mains with the shells split off them.
     var terminalSectionRows: [SidebarRow] { sectionRows(agents: false) }
@@ -3184,6 +3240,12 @@ final class AppModel: ObservableObject {
     /// Reorders an agent tab by dropping it on another agent in the same space.
     /// Cross-space and cross-device drops are ignored (`tab.move` is in-workspace).
     func moveAgent(_ source: AgentEntry, onto target: AgentEntry, placeAfter: Bool) {
+        guard canDropAgent(source, onto: target) else { return }
+        // Pinned agents have an order of their own, kept here, across spaces and devices.
+        if !pinnedIDs(inTabOf: source).isEmpty {
+            movePinned(source, onto: target, placeAfter: placeAfter)
+            return
+        }
         guard source.device.id == target.device.id,
               source.agent.workspaceID == target.agent.workspaceID
         else { return }
