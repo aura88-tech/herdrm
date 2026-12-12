@@ -17,6 +17,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 - **Run a device's terminals over mosh.** Add Device and Edit Device have *Use mosh* (off by default), per SSH device. Agents, terminals and standalone shells on that host then run over mosh, so they keep going through network changes and sleep instead of closing when the connection drops. Needs mosh on this Mac (`brew install mosh`) and `mosh-server` on the host, with UDP ports 60000–61000 open. The sidebar, machine stats and file transfer still use SSH. Mosh keeps no scrollback of its own, so scroll through herdr's.
 
+- **Herdrm reopens the session you left.** After a restart, the pane that was open when you quit opens again as soon as its device reports it, instead of the app's usual pick (the focused pane or the first agent). If you open something yourself first, that stays; if the pane has since closed, the usual choice applies. A device that is slow to connect does not lose it.
+
 ### Changed
 
 - **⌘K lists agents by recency.** The agent you opened or whose status changed most recently comes first, instead of ordering by needs-input and unread first.
