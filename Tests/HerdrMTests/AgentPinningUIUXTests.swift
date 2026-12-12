@@ -45,12 +45,13 @@ final class AgentPinningUIUXTests: XCTestCase {
         XCTAssertEqual(agentTitles(sidebar.model), ["Agent 3", "Agent 1", "Agent 2", "Agent 4"])
     }
 
-    func testSeveralPinnedAgentsKeepTheirOwnOrderAboveTheRest() throws {
+    /// A new pin goes below the ones already pinned (see AgentPinOrderTests for dragging them).
+    func testSeveralPinnedAgentsStayInTheOrderTheyWerePinnedAboveTheRest() throws {
         let sidebar = try SidebarHarness(spaces: 1, agents: 4, pinnedHeaders: false)
         try sidebar.chooseFromAgentMenu("Agent 4", pin)
         try sidebar.chooseFromAgentMenu("Agent 2", pin)
 
-        XCTAssertEqual(agentTitles(sidebar.model), ["Agent 2", "Agent 4", "Agent 1", "Agent 3"])
+        XCTAssertEqual(agentTitles(sidebar.model), ["Agent 4", "Agent 2", "Agent 1", "Agent 3"])
     }
 
     func testUnpinningPutsTheAgentBackInPlace() throws {

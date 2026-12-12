@@ -785,6 +785,14 @@ struct SidebarView: View {
                     agentDrop = nil
                 },
                     onDropHover: { after in
+                        // Pinned agents order among themselves, the rest among themselves:
+                        // no drop mark where a drop would do nothing.
+                        if let dragging = draggingAgentID,
+                           let source = model.visibleAgents.first(where: { $0.id == dragging }),
+                           !model.canDropAgent(source, onto: entry) {
+                            agentDrop = nil
+                            return
+                        }
                         // Top-level rows stand for tabs; "after" one means before
                         // the next top-level row, skipping that tab's children.
                         agentDrop = sidebarDropTarget(
