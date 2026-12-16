@@ -61,8 +61,10 @@ final class MobileAgentChatModel: ObservableObject {
     private var leftBlockedSinceAnswer = false
 
     static let pollInterval: Duration = .milliseconds(1500)
-    static let firstReadBytes = 3 * 1_048_576
-    static let laterReadBytes = 1_048_576
+    /// Kept small: over a relayed (DERP) path 3 MB took ~19 s, past the 20 s
+    /// command timeout, and starved the terminal on the shared connection.
+    static let firstReadBytes = 256 * 1024
+    static let laterReadBytes = 256 * 1024
     /// How long an answer may go unacknowledged before the card comes back.
     static let answerTimeout: TimeInterval = 8
 
