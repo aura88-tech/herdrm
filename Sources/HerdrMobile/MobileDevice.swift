@@ -1,4 +1,5 @@
 import Foundation
+import HerdrKit
 import Security
 
 /// A Mac (or other host) running herdr, reached over SSH or through the
@@ -88,6 +89,19 @@ struct MobileDevice: Codable, Identifiable, Hashable {
     }
 
     var isTailcat: Bool { kind == .tailcat }
+
+    /// The connection-defining fields, for `DeviceEditPlan`.
+    var editSettings: DeviceEditPlan.Settings {
+        let auth: DeviceEditPlan.Auth
+        switch authMethod {
+        case .deviceKey: auth = .deviceKey
+        case .password: auth = .password
+        case .identity: auth = .identity
+        }
+        return DeviceEditPlan.Settings(
+            isRelay: kind == .relay, host: host, port: port, username: username,
+            auth: auth, identityID: identityID)
+    }
 
     var subtitle: String {
         switch kind {

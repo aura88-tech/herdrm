@@ -451,6 +451,75 @@ final class MobileAppModel {
         }
     }
 
+    /// Saves an edited SSH server. An empty `password` keeps the stored one.
+    /// A relay Mac only takes the new name. The pinned host key of the old
+    /// address is forgotten when host or port changed, and the connection is
+    /// redone when anything it depends on changed (`DeviceEditPlan`).
+    func updateDevice(
+        _ id: UUID,
+        name: String,
+        host: String,
+        port: UInt16,
+        username: String,
+        authMethod: MobileDevice.AuthMethod,
+        password: String,
+        identityID: UUID?
+    ) {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
+        let old = devices[index]
+        var new = old
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if old.kind == .ssh {
+            new.host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            new.port = port
+            new.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            new.authMethod = authMethod
+            new.identityID = authMethod == .identity ? identityID : nil
+        }
+        new.name = trimmedName.isEmpty ? (old.kind == .ssh ? new.host : old.name) : trimmedName
+        let plan = DeviceEditPlan.make(
+            old: old.editSettings, new: new.editSettings,
+            newSecret: authMethod == .password && !password.isEmpty)
+        if old.kind == .ssh {
+            if let stale = plan.forgetHostKeyOf { KnownHostsStore.unpin(host: stale.host, port: stale.port) }
+            if plan.clearPassword { MobileSecretStore.removePassword(for: id) }
+            if authMethod == .password, !password.isEmpty { MobileSecretStore.setPassword(password, for: id) }
+        }
+        apply(new, at: index, reconnect: plan.reconnect)
+    }
+
+    /// Saves an edited tailcat server. An empty `token` keeps the stored one.
+    func updateTailcatDevice(_ id: UUID, name: String, token: String) {
+        guard let index = devices.firstIndex(where: { $0.id == id }) else { return }
+        var new = devices[index]
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty { new.name = trimmedName }
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedToken.isEmpty {
+            guard (try? TailcatCredentialStore.setToken(trimmedToken, for: id)) != nil else { return }
+        }
+        apply(new, at: index, reconnect: !trimmedToken.isEmpty)
+    }
+
+    private func apply(_ device: MobileDevice, at index: Int, reconnect: Bool) {
+        devices[index] = device
+        store.save(devices)
+        guard reconnect else { return }
+        let dropped = sessions.removeValue(forKey: device.id)
+        let wasSelected = selectedDeviceID == device.id
+        if wasSelected {
+            selectedSpaceID = nil
+            selectedAgentPaneID = nil
+        }
+        Task {
+            // Sequential on purpose: the old session closes (and a tailcat
+            // bridge goes down) before the new one connects.
+            await dropped?.disconnect()
+            if device.isTailcat { await TailcatBridgeManager.shared.tearDown(deviceID: device.id) }
+            if wasSelected { connectSelected() }
+        }
+    }
+
     func removeDevice(_ device: MobileDevice) {
         if let session = sessions.removeValue(forKey: device.id) {
             Task { await session.disconnect() }

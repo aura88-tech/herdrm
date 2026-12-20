@@ -9,6 +9,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### Added
 
+- **iPhone: edit a server.** Swipe a server in the list (or long-press) → *Edit*: change the name, host, port, login, key or password, or a tailcat token; an empty password or token keeps the saved one. A Mac paired by QR code can only be renamed. A new host or port forgets the old trusted host key, and a changed connection reconnects. *Remove* now asks first.
+
 - **iPhone: turn off Face ID for a key.** *Turn off Face ID* (swipe or long-press a key under Keys, or in the server form under the key picker) asks once and stores the key again without the requirement. If the key can't be unlocked at all, the same place offers to remove it so you can import it again.
 
 - **iPhone: quick filter for servers and spaces.** A search bar on the main screen narrows the spaces to those with an agent matching what you type, or whose own name matches (then all its agents stay). Matching is by word, like ⌘K on the Mac. With one space left the list shows its agents instead, and tapping one opens it. The filter stays inside an opened space, hides terminals while active, and clears when you switch server.
