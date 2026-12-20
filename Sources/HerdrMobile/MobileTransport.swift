@@ -38,6 +38,7 @@ enum MobileTransportError: LocalizedError {
     case missingIdentity
     case identityUnreadable(String)
     case noIdentityAccepted
+    case uploadFailed
 
     var errorDescription: String? {
         switch self {
@@ -47,6 +48,8 @@ enum MobileTransportError: LocalizedError {
             return String(localized: "Couldn't read the key “\(name)”: the passphrase may be wrong.")
         case .noIdentityAccepted:
             return String(localized: "The server accepted none of your keys. Add the right one under Keys, or check the user name.")
+        case .uploadFailed:
+            return String(localized: "The device didn't accept the file. Check the connection and try again.")
         case .hostKeyChanged(let fingerprint):
             return String(
                 localized: "This device's SSH host key changed (\(fingerprint)). If the host was reinstalled, remove and re-add the device."
@@ -449,5 +452,23 @@ extension SSHDirectTransport: MobileCommandRunning {
     func runCommand(_ command: String, timeout: Duration) async throws -> (stdout: Data, status: Int32) {
         let result = try await connection.execute(command, timeout: timeout)
         return (result.stdout, result.exitStatus)
+    }
+}
+
+
+// MARK: - Sending files to the device
+
+extension SSHDirectTransport: MobileAttachmentUploading {
+    func uploadAttachment(_ data: Data, originalName: String) async throws -> String {
+        guard let command = AttachmentUpload.command(
+            remoteFilename: AttachmentUpload.remoteFilename(for: originalName)
+        ) else { throw MobileTransportError.uploadFailed }
+        // Generous for a slow (relayed) link, ~64 KB/s.
+        let seconds = min(600, 30 + data.count / 65_536)
+        let result = try await connection.execute(command, input: data, timeout: .seconds(seconds))
+        guard result.exitStatus == 0, let path = AttachmentUpload.path(fromOutput: result.stdout) else {
+            throw MobileTransportError.uploadFailed
+        }
+        return path
     }
 }

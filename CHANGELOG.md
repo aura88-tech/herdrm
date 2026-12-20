@@ -9,6 +9,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### Added
 
+- **iPhone: send a PDF to an agent from the chat.** The composer has a **+** button with *Document*; pick a PDF and it uploads to the agent's device (into the same private `~/.cache/herdrm/attachments` the Mac app uses, up to 50 MB), shows as a chip you can remove, and its path goes into the prompt with your message. If sending fails the file stays attached. Photos and Camera come later.
+
 - **Quick Look in Files.** Select files in either pane and press Space, or click the Quick Look button in the pane header, to preview them in the system's Quick Look window; Space again closes it, and changing the selection updates it. A remote file is first copied into the system cache (the first one opens the preview, the rest join it); Space while it downloads cancels. Files over 100 MB are skipped, and the cache is emptied at launch and quit.
 
 - **Pin agents to the top of the list.** Right-click an agent → *Pin Agent*. Pinned agents list first in the Agents section, across every space and device, with a pin beside their name; *Unpin Agent* puts one back. Everything else keeps its order, and dragging works as before. A new pin goes below the others, and you can drag pinned agents into any order, across spaces and devices (the order is kept on this Mac; herdr's tab order is untouched). A pinned and an unpinned agent do not swap places by dragging; use the menu. Pinning scrolls the list to the agent's new place (unpinning does not scroll). Pins are remembered between launches.
