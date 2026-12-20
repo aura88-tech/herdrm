@@ -29,11 +29,19 @@ struct MobileRootView: View {
         .onChange(of: spaceRoute) { _, route in
             switch route {
             case .space(let id): model.selectedSpaceID = id
+            case .agent(let space, _): model.selectedSpaceID = space
             case .all, nil: model.selectedSpaceID = nil
             }
-            model.selectedAgentPaneID = nil
+            if case .agent(_, let pane) = route {
+                model.selectedAgentPaneID = pane
+            } else {
+                model.selectedAgentPaneID = nil
+            }
         }
-        .onChange(of: model.selectedDeviceID) { _, _ in spaceRoute = nil }
+        .onChange(of: model.selectedDeviceID) { _, _ in
+            spaceRoute = nil
+            model.filterText = ""
+        }
         .sheet(isPresented: $model.showAddDevice) {
             AddDeviceSheet(model: model)
         }
@@ -88,6 +96,8 @@ struct MobileRootView: View {
 enum SpaceRoute: Hashable {
     case all
     case space(String)
+    /// An agent picked from the filtered list, with its space.
+    case agent(space: String, pane: String)
 }
 
 /// Top level: the servers, then the selected server's spaces.
@@ -115,6 +125,11 @@ private struct SidebarListView: View {
             }
         }
         .listStyle(.sidebar)
+        .searchable(
+            text: $model.filterText,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: String(localized: "Filter agents and spaces")
+        )
         .navigationTitle("Herdrm")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -192,6 +207,9 @@ private struct SidebarListView: View {
                     Button(String(localized: "Reconnect")) { model.connectSelected() }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
+                    Text(String(localized: "The lists below are the last known state and can't be opened until the connection is back."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 .listRowSeparator(.hidden)
             case .connected:
@@ -201,26 +219,57 @@ private struct SidebarListView: View {
     }
 
     private var spacesSection: some View {
-        Section(String(localized: "Spaces")) {
-            NavigationLink(value: SpaceRoute.all) {
-                SpaceRow(
-                    label: String(localized: "All Spaces"),
-                    systemImage: "square.grid.2x2",
-                    count: model.spaces.count,
-                    selected: spaceRoute == .all
-                )
-            }
-            ForEach(model.spaces) { space in
-                NavigationLink(value: SpaceRoute.space(space.workspaceID)) {
+        let filter = model.spaceFilter
+        return Section(spacesTitle(filter)) {
+            if let only = filter.onlySpace {
+                ForEach(filter.agents) { agent in
+                    NavigationLink(value: SpaceRoute.agent(space: only.workspaceID, pane: agent.paneID)) {
+                        AgentRow(
+                            agent: agent,
+                            title: agent.title(tabLabel: model.tabLabel(for: agent)),
+                            spaceName: only.label
+                        )
+                    }
+                }
+            } else if filter.isFiltering {
+                if filter.spaces.isEmpty {
+                    Text(String(localized: "No matches"))
+                        .foregroundStyle(.secondary)
+                        .font(.callout)
+                }
+                ForEach(filter.spaces) { space in
+                    NavigationLink(value: SpaceRoute.space(space.workspaceID)) {
+                        SpaceRow(label: space.label, systemImage: "folder", count: nil,
+                                 selected: spaceRoute == .space(space.workspaceID))
+                    }
+                }
+            } else {
+                NavigationLink(value: SpaceRoute.all) {
                     SpaceRow(
-                        label: space.label,
-                        systemImage: "folder",
-                        count: nil,
-                        selected: spaceRoute == .space(space.workspaceID)
+                        label: String(localized: "All Spaces"),
+                        systemImage: "square.grid.2x2",
+                        count: model.spaces.count,
+                        selected: spaceRoute == .all
                     )
+                }
+                ForEach(model.spaces) { space in
+                    NavigationLink(value: SpaceRoute.space(space.workspaceID)) {
+                        SpaceRow(
+                            label: space.label,
+                            systemImage: "folder",
+                            count: nil,
+                            selected: spaceRoute == .space(space.workspaceID)
+                        )
+                    }
                 }
             }
         }
+        .staleWhileDisconnected(model.selectedConnectionState)
+    }
+
+    private func spacesTitle(_ filter: SpaceAgentFilter.Result) -> String {
+        if let only = filter.onlySpace { return String(localized: "Agents in \(only.label)") }
+        return String(localized: "Spaces")
     }
 }
 
@@ -230,8 +279,10 @@ private struct SpaceContentList: View {
 
     var body: some View {
         List(selection: $model.selectedAgentPaneID) {
-            agentsSection
-            terminalsSection
+            agentsSection.staleWhileDisconnected(model.selectedConnectionState)
+            if model.spaceFilter.isFiltering == false {
+                terminalsSection.staleWhileDisconnected(model.selectedConnectionState)
+            }
         }
         .listStyle(.insetGrouped)
         .navigationTitle(model.selectedSpaceID.map(model.spaceName(for:)) ?? String(localized: "All Spaces"))
@@ -620,5 +671,18 @@ struct AddDeviceSheet: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+
+extension View {
+    /// After a failed connection the lists keep their last snapshot so the
+    /// screen doesn't empty out, but they are dimmed and can't be opened: the
+    /// agents behind them can't be reached.
+    func staleWhileDisconnected(_ state: MobileConnectionState) -> some View {
+        let stale: Bool = { if case .failed = state { return true } else { return false } }()
+        return self
+            .disabled(stale)
+            .opacity(stale ? 0.45 : 1)
     }
 }

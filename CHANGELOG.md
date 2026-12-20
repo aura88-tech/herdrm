@@ -9,6 +9,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### Added
 
+- **iPhone: quick filter for servers and spaces.** A search bar on the main screen narrows the spaces to those with an agent matching what you type, or whose own name matches (then all its agents stay). Matching is by word, like ⌘K on the Mac. With one space left the list shows its agents instead, and tapping one opens it. The filter stays inside an opened space, hides terminals while active, and clears when you switch server.
+
 - **iPhone: send a PDF to an agent from the chat.** The composer has a **+** button with *Document*; pick a PDF and it uploads to the agent's device (into the same private `~/.cache/herdrm/attachments` the Mac app uses, up to 50 MB), shows as a chip you can remove, and its path goes into the prompt with your message. If sending fails the file stays attached. Photos and Camera come later.
 
 - **Quick Look in Files.** Select files in either pane and press Space, or click the Quick Look button in the pane header, to preview them in the system's Quick Look window; Space again closes it, and changing the selection updates it. A remote file is first copied into the system cache (the first one opens the preview, the rest join it); Space while it downloads cancels. Files over 100 MB are skipped, and the cache is emptied at launch and quit.
@@ -22,6 +24,8 @@ the Sparkle update description — a release without a section here fails CI.
 - **Herdrm reopens the session you left.** After a restart, the pane that was open when you quit opens again as soon as its device reports it, instead of the app's usual pick (the focused pane or the first agent). If you open something yourself first, that stays; if the pane has since closed, the usual choice applies. A device that is slow to connect does not lose it.
 
 ### Changed
+
+- **iPhone: lists are dimmed and not tappable while the server is unreachable.** After a failed connection the spaces, agents and terminals keep their last snapshot but are greyed out and cannot be opened, with a note saying so, instead of looking live.
 
 - **⌘K lists agents by recency.** The agent you opened or whose status changed most recently comes first, instead of ordering by needs-input and unread first.
 - **⌘K searches names only.** It matches an agent's, terminal's or space's name, no longer its folder, device, space or agent kind.

@@ -280,6 +280,8 @@ final class MobileAppModel {
     var devices: [MobileDevice] = []
     var selectedDeviceID: UUID?
     var selectedSpaceID: String?
+    /// The quick filter on the server's spaces and agents.
+    var filterText = ""
     var selectedAgentPaneID: String?
     var showAddDevice = false
     /// A herdr pairing link the system opened Herdrm with (the iPhone Camera
@@ -586,6 +588,17 @@ final class MobileAppModel {
         return selectedSession?.snapshot?.workspaces ?? []
     }
 
+    /// The filter applied to the selected server's spaces and agents.
+    var spaceFilter: SpaceAgentFilter.Result {
+        _ = revision
+        return SpaceAgentFilter.apply(
+            query: filterText,
+            spaces: selectedSession?.snapshot?.workspaces ?? [],
+            agents: selectedSession?.snapshot?.agents ?? [],
+            title: { $0.title(tabLabel: self.tabLabel(for: $0)) }
+        )
+    }
+
     /// Agents in the selected space (nil = all), waiting-on-you first —
     /// the same Blocked > Done > Working > Idle order as the Mac app and Heeler.
     var agents: [AgentInfo] {
@@ -594,6 +607,11 @@ final class MobileAppModel {
         var list = snapshot.agents
         if let selectedSpaceID {
             list = list.filter { $0.workspaceID == selectedSpaceID }
+        }
+        let filter = spaceFilter
+        if filter.isFiltering {
+            let kept = Set(filter.agents.map(\.paneID))
+            list = list.filter { kept.contains($0.paneID) }
         }
         return list.sorted {
             if $0.status.sortBucket != $1.status.sortBucket {
