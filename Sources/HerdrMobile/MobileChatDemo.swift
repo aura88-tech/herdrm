@@ -48,7 +48,7 @@ struct MobileChatDemoView: View {
 
 /// Plays a short Claude Code session: a permission prompt, then a question,
 /// then a reply, advancing as the chat sends the keys a real TUI would get.
-final class DemoChatTransport: MobileTransport, MobileCommandRunning, @unchecked Sendable {
+final class DemoChatTransport: MobileTransport, MobileCommandRunning, MobileAttachmentUploading, @unchecked Sendable {
     private let lock = NSLock()
     private var transcript = Data()
     private var screen = ""
@@ -115,6 +115,11 @@ final class DemoChatTransport: MobileTransport, MobileCommandRunning, @unchecked
         var output = Data("\(AgentChatRemoteSource.headerPrefix)\(transcript.count) \(start) /demo/demo-session.jsonl\n".utf8)
         output.append(transcript.suffix(from: start))
         return (output, 0)
+    }
+
+    func uploadAttachment(_ data: Data, originalName: String) async throws -> String {
+        try await Task.sleep(for: .milliseconds(600))
+        return "/home/test1/.cache/herdrm/attachments/demo-\(originalName)"
     }
 
     func events(kinds _: [String], statusPaneIDs _: [String]) -> AsyncThrowingStream<HerdrEvent, Error> {

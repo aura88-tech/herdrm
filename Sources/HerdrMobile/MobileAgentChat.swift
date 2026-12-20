@@ -9,6 +9,30 @@ protocol MobileCommandRunning: AnyObject {
     func runCommand(_ command: String, timeout: Duration) async throws -> (stdout: Data, status: Int32)
 }
 
+/// A transport that can put a file on the device (SSH) and returns its path there.
+protocol MobileAttachmentUploading: AnyObject {
+    func uploadAttachment(_ data: Data, originalName: String) async throws -> String
+}
+
+/// A file picked in the composer, on its way to the device.
+struct ChatAttachment: Equatable, Identifiable {
+    enum State: Equatable {
+        case uploading
+        case ready(path: String)
+        case failed(String)
+    }
+
+    let id = UUID()
+    let name: String
+    var state: State
+
+    var path: String? {
+        if case .ready(let path) = state { return path }
+        return nil
+    }
+    var isUploading: Bool { state == .uploading }
+}
+
 /// Drives one agent's Chat tab: polls the transcript tail over SSH while the tab
 /// is visible, reads the pane's screen while herdr reports the agent blocked,
 /// and answers the choice the agent waits on with the keys its TUI expects.
@@ -46,6 +70,8 @@ final class MobileAgentChatModel: ObservableObject {
     /// Prompts sent from the composer that the transcript has not shown yet.
     @Published private(set) var outgoing: [String] = []
     @Published private(set) var status: AgentStatus
+    /// The file attached to the next message, once it is on the device.
+    @Published private(set) var attachment: ChatAttachment?
 
     let kind: AgentChatKind?
     let paneID: String
@@ -57,6 +83,7 @@ final class MobileAgentChatModel: ObservableObject {
     private var missingUntil: Date?
     private var loop: Task<Void, Never>?
     private var wake = false
+    private var uploadTask: Task<Void, Never>?
     /// The agent left `blocked` after the last answer went out.
     private var leftBlockedSinceAnswer = false
 
@@ -342,19 +369,75 @@ final class MobileAgentChatModel: ObservableObject {
 
     // MARK: - Composer
 
+    /// Whether this device can take a file (SSH only; tailcat has no shell).
+    var canAttach: Bool { transport is MobileAttachmentUploading }
+
+    /// Reads the picked file and sends it to the device; the composer shows it
+    /// as a chip until the message goes out.
+    func attach(fileAt url: URL) {
+        guard let uploader = transport as? MobileAttachmentUploading else { return }
+        uploadTask?.cancel()
+        let name = url.lastPathComponent
+        var current = ChatAttachment(name: name, state: .uploading)
+        attachment = current
+        uploadTask = Task { [weak self] in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard size <= AttachmentUpload.maximumBytes else {
+                    throw AttachError.tooLarge(AttachmentUpload.maximumBytes / (1024 * 1024))
+                }
+                let data = try await Task.detached { try Data(contentsOf: url) }.value
+                let path = try await uploader.uploadAttachment(data, originalName: name)
+                guard !Task.isCancelled, self?.attachment?.id == current.id else { return }
+                current.state = .ready(path: path)
+                self?.attachment = current
+            } catch {
+                guard !Task.isCancelled, self?.attachment?.id == current.id else { return }
+                current.state = .failed(
+                    (error as? LocalizedError)?.errorDescription ?? String(localized: "Couldn't send the file.")
+                )
+                self?.attachment = current
+            }
+        }
+    }
+
+    func removeAttachment() {
+        uploadTask?.cancel()
+        uploadTask = nil
+        attachment = nil
+    }
+
+    private enum AttachError: LocalizedError {
+        case tooLarge(Int)
+        var errorDescription: String? {
+            switch self {
+            case .tooLarge(let megabytes):
+                return String(localized: "The file is larger than \(megabytes) MB.")
+            }
+        }
+    }
+
     func sendPrompt(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        outgoing.append(trimmed)
+        if attachment?.isUploading == true { return }
+        let sentAttachment = attachment
+        let full = AttachmentUpload.promptText(
+            message: text, paths: sentAttachment?.path.map { [$0] } ?? []
+        )
+        guard !full.isEmpty else { return }
+        attachment = nil
+        outgoing.append(full)
         Task {
             do {
                 _ = try await transport.request(
                     method: "agent.prompt",
-                    params: .object(["target": .string(paneID), "text": .string(trimmed)])
+                    params: .object(["target": .string(paneID), "text": .string(full)])
                 )
                 pollSoon()
             } catch {
-                outgoing.removeAll { $0 == trimmed }
+                outgoing.removeAll { $0 == full }
+                if attachment == nil { attachment = sentAttachment }
                 notice = (error as? LocalizedError)?.errorDescription
                     ?? String(localized: "Couldn't send the message.")
             }

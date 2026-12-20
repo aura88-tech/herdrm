@@ -1,5 +1,6 @@
 import HerdrKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// An agent on the phone: Chat (the default) or its live Terminal. Real work
 /// happens in agents, and a TUI on a narrow screen with a tiny input is hard
@@ -71,6 +72,7 @@ struct MobileChatView: View {
 
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
+    @State private var pickingDocument = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -153,10 +155,10 @@ struct MobileChatView: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
-    }
-
         // Simultaneous, so taps still reach choice buttons and text selection.
         .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
+    }
+
     private var fallback: some View {
         let (heading, detail): (String, String) = {
             switch model.availability {
@@ -189,10 +191,44 @@ struct MobileChatView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool {
+        if model.attachment?.isUploading == true { return false }
+        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.attachment?.path != nil
+    }
 
     private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let attachment = model.attachment {
+                AttachmentChip(attachment: attachment, remove: model.removeAttachment)
+            }
+            composerRow
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .background(.bar)
+        .fileImporter(isPresented: $pickingDocument, allowedContentTypes: [.pdf]) { result in
+            if case .success(let url) = result { model.attach(fileAt: url) }
+        }
+    }
+
+    private var composerRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            if model.canAttach {
+                // One kind for now; photos and the camera join this menu later.
+                Menu {
+                    Button(String(localized: "Document"), systemImage: "doc") { pickingDocument = true }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 36, height: 36)
+                        .background(Color(.secondarySystemGroupedBackground), in: Circle())
+                        .overlay(Circle().stroke(Color(.separator).opacity(0.6), lineWidth: 0.5))
+                }
+                .accessibilityLabel(String(localized: "Attach"))
+                .accessibilityHint(String(localized: "Choose a file to send to the agent."))
+            }
             TextField(String(localized: "Message the agent…"), text: $draft, axis: .vertical)
                 .lineLimit(1...6)
                 .focused($composerFocused)
@@ -214,10 +250,37 @@ struct MobileChatView: View {
             .disabled(!canSend)
             .accessibilityLabel(String(localized: "Send message"))
         }
+    }
+}
+
+/// The file waiting to go out with the next message.
+private struct AttachmentChip: View {
+    let attachment: ChatAttachment
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch attachment.state {
+            case .uploading: ProgressView().controlSize(.small)
+            case .ready: Image(systemName: "paperclip").foregroundStyle(.secondary)
+            case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(attachment.name).font(.footnote.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                if case .failed(let reason) = attachment.state {
+                    Text(reason).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 4)
+            Button(action: remove) {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .accessibilityLabel(String(localized: "Remove attachment"))
+        }
         .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
-        .background(.bar)
+        .padding(.vertical, 8)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
     }
 }
 
