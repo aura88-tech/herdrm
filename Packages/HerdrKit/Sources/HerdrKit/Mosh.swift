@@ -7,6 +7,10 @@ import Foundation
 /// and sleep. Only the terminal moves: the sidebar's RPC tunnel and the stats
 /// stream stay on SSH, and so does file transfer.
 public enum Mosh {
+    /// Seconds without contact after which a mosh-server exits: a day, long enough to ride out
+    /// a night's sleep. The agent lives in herdr, so a server that ends only drops the view.
+    public static let serverNetworkTimeout = 24 * 60 * 60
+
     /// Where to point ssh: the host (with any user), and a port for `ssh -p`,
     /// because mosh takes neither `host:port` nor `ssh://` destinations.
     public struct Destination: Equatable, Sendable {
@@ -72,7 +76,9 @@ public enum Mosh {
         var arguments = [
             "--ssh=\(ssh.joined(separator: " "))",
             // sshd's exec PATH has neither Homebrew nor ~/.local, where mosh-server lives.
-            "--server=env PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\" mosh-server",
+            // mosh-server also never exits on its own once its client is gone (the Mac quit or
+            // slept through the shutdown), so a day without contact ends it.
+            "--server=env PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH\" MOSH_SERVER_NETWORK_TMOUT=\(serverNetworkTimeout) mosh-server",
             destination.host,
         ]
         if let remoteCommand { arguments += ["--", "/bin/sh", "-c", remoteCommand] }

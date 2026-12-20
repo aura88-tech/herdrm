@@ -99,6 +99,9 @@ final class MoshTransportTests: XCTestCase {
         XCTAssertTrue(server.hasSuffix("mosh-server"), server)
         XCTAssertTrue(server.contains("/opt/homebrew/bin"), "sshd's PATH lacks Homebrew: \(server)")
 
+        // A server whose client is gone ends on its own instead of piling up on the host.
+        XCTAssertTrue(server.contains("MOSH_SERVER_NETWORK_TMOUT=86400"), server)
+
         // The destination, then the remote command, exactly as the SSH path runs it.
         let dash = try XCTUnwrap(command.args.firstIndex(of: "--"))
         XCTAssertEqual(command.args[dash - 1], "u@h")
@@ -106,6 +109,17 @@ final class MoshTransportTests: XCTestCase {
         let script = try XCTUnwrap(command.args.last)
         XCTAssertTrue(script.contains("exec \"$hb\" agent attach 'w1:p1' --takeover"), script)
         XCTAssertTrue(script.contains("export HERDR_ATTACH_GRAPHICS=1;"), script)
+    }
+
+    func testTheServerGivesUpAfterADayWithoutContact() throws {
+        let command = service().terminalCommand()
+        let server = try XCTUnwrap(command.args.first { $0.hasPrefix("--server=") })
+
+        // The variable is set for mosh-server itself, and `mosh-server` is still the command.
+        XCTAssertTrue(server.hasPrefix("--server=env "), server)
+        XCTAssertTrue(server.hasSuffix(" mosh-server"), server)
+        XCTAssertEqual(server.components(separatedBy: "MOSH_SERVER_NETWORK_TMOUT=").count, 2)
+        XCTAssertEqual(Mosh.serverNetworkTimeout, 24 * 60 * 60)
     }
 
     func testAttachToATerminalUsesTerminalAttach() throws {
