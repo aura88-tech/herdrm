@@ -105,6 +105,8 @@ private struct SidebarListView: View {
     @Bindable var model: MobileAppModel
     @Binding var spaceRoute: SpaceRoute?
     @State private var showKeys = false
+    @State private var editingDevice: MobileDevice?
+    @State private var removingDevice: MobileDevice?
 
     var body: some View {
         List(selection: $spaceRoute) {
@@ -150,6 +152,21 @@ private struct SidebarListView: View {
             }
         }
         .sheet(isPresented: $showKeys) { IdentitiesView() }
+        .sheet(item: $editingDevice) { AddDeviceSheet(model: model, editing: $0) }
+        .confirmationDialog(
+            removingDevice.map { String(localized: "Remove \($0.name)?") } ?? "",
+            isPresented: Binding(get: { removingDevice != nil }, set: { if !$0 { removingDevice = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let device = removingDevice {
+                Button(String(localized: "Remove \(device.name)"), role: .destructive) {
+                    model.removeDevice(device)
+                    removingDevice = nil
+                }
+            }
+        } message: {
+            Text(String(localized: "Its saved password, token and trusted host key are erased from this iPhone."))
+        }
         .refreshable {
             await model.selectedSession?.refresh()
         }
@@ -179,9 +196,15 @@ private struct SidebarListView: View {
                 .accessibilityLabel(device.name)
                 .accessibilityValue(selected ? String(localized: "Selected") : "")
                 .accessibilityHint(String(localized: "Shows this server's spaces."))
+                .swipeActions {
+                    Button(String(localized: "Remove"), role: .destructive) { removingDevice = device }
+                    Button(String(localized: "Edit")) { editingDevice = device }
+                        .tint(.accentColor)
+                }
                 .contextMenu {
+                    Button(String(localized: "Edit \(device.name)")) { editingDevice = device }
                     Button(String(localized: "Remove \(device.name)"), role: .destructive) {
-                        model.removeDevice(device)
+                        removingDevice = device
                     }
                 }
             }
@@ -474,16 +497,31 @@ private struct ConnectionDot: View {
     }
 }
 
+/// Adds a server, or with `editing` changes one: same fields, the connection
+/// kind fixed, and the stored password or token kept while its field is empty.
 struct AddDeviceSheet: View {
     @Bindable var model: MobileAppModel
+    let editing: MobileDevice?
     @Environment(\.dismiss) private var dismiss
-    @State private var kind: MobileDevice.Kind = .ssh
-    @State private var name = ""
-    @State private var host = ""
-    @State private var port = "22"
-    @State private var username = ""
-    @State private var authMethod: MobileDevice.AuthMethod = .identity
+    @State private var kind: MobileDevice.Kind
+    @State private var name: String
+    @State private var host: String
+    @State private var port: String
+    @State private var username: String
+    @State private var authMethod: MobileDevice.AuthMethod
     @State private var identityID: UUID?
+
+    init(model: MobileAppModel, editing: MobileDevice? = nil) {
+        self.model = model
+        self.editing = editing
+        _kind = State(initialValue: editing?.kind ?? .ssh)
+        _name = State(initialValue: editing?.name ?? "")
+        _host = State(initialValue: editing?.host ?? "")
+        _port = State(initialValue: String(editing?.port ?? 22))
+        _username = State(initialValue: editing?.username ?? "")
+        _authMethod = State(initialValue: editing?.authMethod ?? .identity)
+        _identityID = State(initialValue: editing?.identityID)
+    }
     @State private var password = ""
     @State private var tailcatToken = ""
     @State private var copiedKey = false
@@ -495,18 +533,19 @@ struct AddDeviceSheet: View {
         case .ssh:
             return !host.trimmingCharacters(in: .whitespaces).isEmpty
                 && !username.trimmingCharacters(in: .whitespaces).isEmpty
-                && (authMethod != .password || !password.isEmpty)
+                && (authMethod != .password || !password.isEmpty || editing?.authMethod == .password)
                 && UInt16(port) != nil
         case .tailcat:
-            return !tailcatToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return editing != nil || !tailcatToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .relay:
-            return false // pairing adds the device itself
+            return editing != nil // pairing adds a new relay device itself
         }
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                if editing == nil {
                 Section {
                     Picker(String(localized: "Connection"), selection: $kind) {
                         Text(String(localized: "Direct (IP or hostname)")).tag(MobileDevice.Kind.ssh)
@@ -514,9 +553,14 @@ struct AddDeviceSheet: View {
                         Text(String(localized: "Tailcat")).tag(MobileDevice.Kind.tailcat)
                     }
                 }
+                }
 
-                if kind == .relay {
+                if kind == .relay && editing == nil {
                     RelayPairingSections(model: model, onPaired: { dismiss() })
+                } else if kind == .relay {
+                    Section(String(localized: "Device")) {
+                        TextField(String(localized: "Name"), text: $name)
+                    }
                 } else {
                 Section(String(localized: "Device")) {
                     TextField(String(localized: "Name (optional)"), text: $name)
@@ -533,7 +577,9 @@ struct AddDeviceSheet: View {
 
                 if kind == .tailcat {
                     Section {
-                        SecureField(String(localized: "Token"), text: $tailcatToken)
+                        SecureField(
+                            editing == nil ? String(localized: "Token") : String(localized: "Token (empty keeps the saved one)"),
+                            text: $tailcatToken)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                     } header: {
@@ -547,17 +593,35 @@ struct AddDeviceSheet: View {
                 }
                 }
             }
-            .navigationTitle(String(localized: "Add Device"))
+            .navigationTitle(editing == nil ? String(localized: "Add Device") : String(localized: "Edit Device"))
             // A herdrm://pair link (the Camera scanned a Mac's code) goes
             // straight to pairing, whatever the default connection is.
-            .onAppear { if model.pendingPairingLink != nil { kind = .relay } }
+            .onAppear { if editing == nil, model.pendingPairingLink != nil { kind = .relay } }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Add")) {
+                    Button(editing == nil ? String(localized: "Add") : String(localized: "Save")) {
+                        if let editing {
+                            switch kind {
+                            case .ssh:
+                                model.updateDevice(
+                                    editing.id, name: name, host: host, port: UInt16(port) ?? editing.port,
+                                    username: username, authMethod: authMethod, password: password,
+                                    identityID: identityID)
+                            case .tailcat:
+                                model.updateTailcatDevice(editing.id, name: name, token: tailcatToken)
+                            case .relay:
+                                model.updateDevice(
+                                    editing.id, name: name, host: editing.host, port: editing.port,
+                                    username: editing.username, authMethod: editing.authMethod,
+                                    password: "", identityID: editing.identityID)
+                            }
+                            dismiss()
+                            return
+                        }
                         switch kind {
                         case .ssh:
                             model.addDevice(
@@ -577,7 +641,7 @@ struct AddDeviceSheet: View {
                         dismiss()
                     }
                     .disabled(!canAdd)
-                    .opacity(kind == .relay ? 0 : 1)
+                    .opacity(kind == .relay && editing == nil ? 0 : 1)
                 }
             }
         }
@@ -643,7 +707,11 @@ struct AddDeviceSheet: View {
                 IdentityPicker(identityID: $identityID)
             }
             if authMethod == .password {
-                SecureField(String(localized: "Password"), text: $password)
+                SecureField(
+                    editing?.authMethod == .password
+                        ? String(localized: "Password (empty keeps the saved one)")
+                        : String(localized: "Password"),
+                    text: $password)
                     .textContentType(.password)
             }
         }
