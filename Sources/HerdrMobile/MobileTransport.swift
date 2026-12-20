@@ -37,6 +37,8 @@ enum MobileTransportError: LocalizedError {
     case tailcatTerminalUnsupported
     case missingIdentity
     case identityUnreadable(String)
+    /// The key (name) couldn't be unlocked; the reason is already readable.
+    case keyLocked(String, String)
     case noIdentityAccepted
     case uploadFailed
 
@@ -46,10 +48,12 @@ enum MobileTransportError: LocalizedError {
             return String(localized: "The key chosen for this server was removed. Pick another in the server's settings.")
         case .identityUnreadable(let name):
             return String(localized: "Couldn't read the key “\(name)”: the passphrase may be wrong.")
-        case .noIdentityAccepted:
-            return String(localized: "The server accepted none of your keys. Add the right one under Keys, or check the user name.")
+        case .keyLocked(let name, let reason):
+            return String(localized: "The key “\(name)” couldn't be unlocked. \(reason) Tap Reconnect to try again.")
         case .uploadFailed:
             return String(localized: "The device didn't accept the file. Check the connection and try again.")
+        case .noIdentityAccepted:
+            return String(localized: "The server accepted none of your keys. Add the right one under Keys, or check the user name.")
         case .hostKeyChanged(let fingerprint):
             return String(
                 localized: "This device's SSH host key changed (\(fingerprint)). If the host was reinstalled, remove and re-add the device."
@@ -191,7 +195,7 @@ final class SSHDirectTransport: MobileTransport {
         let reason = String(localized: "Sign in to \(device.name)")
         if let id = device.identityID {
             guard let identity = store.identity(id) else { throw MobileTransportError.missingIdentity }
-            let secret = try store.secret(for: identity, reason: reason)
+            let secret = try await Self.unlockedSecret(store, identity, reason: reason)
             do {
                 try await connection.authenticate(username: device.username, privateKey: secret.key,
                                                   passphrase: secret.passphrase, timeout: .seconds(15))
@@ -208,6 +212,7 @@ final class SSHDirectTransport: MobileTransport {
             order = [.identity(known), .deviceKey] + identities.dropFirst().map { .identity($0) }
         }
         let deviceKey = DeviceKey.ensure()
+        var locked: (name: String, failure: Error)?
         for attempt in order {
             do {
                 switch attempt {
@@ -216,8 +221,15 @@ final class SSHDirectTransport: MobileTransport {
                         username: device.username, publicKey: DeviceKey.publicKeyBlob(deviceKey),
                         signer: { try deviceKey.signature(for: $0) }, timeout: .seconds(15))
                 case .identity(let identity):
-                    // Skipped when Face ID is cancelled or the key can't be read.
-                    guard let secret = try? store.secret(for: identity, reason: reason) else { continue }
+                    // A key that can't be unlocked is skipped, but remembered:
+                    // if nothing else signs in, that is what to tell the user.
+                    let secret: (key: Data, passphrase: String?)
+                    do {
+                        secret = try await store.secret(for: identity, reason: reason)
+                    } catch {
+                        if locked == nil { locked = (identity.name, error) }
+                        continue
+                    }
                     try await connection.authenticate(username: device.username, privateKey: secret.key,
                                                       passphrase: secret.passphrase, timeout: .seconds(15))
                     store.noteWorked(identity, for: device.id)
@@ -227,7 +239,20 @@ final class SSHDirectTransport: MobileTransport {
                 continue // the server said no to this one; try the next
             }
         }
+        if let locked { throw MobileTransportError.keyLocked(locked.name, locked.failure.localizedDescription) }
         throw MobileTransportError.noIdentityAccepted
+    }
+
+    /// The chosen key's secret; why it couldn't be unlocked is named after the key.
+    @MainActor
+    private static func unlockedSecret(
+        _ store: SSHIdentityStore, _ identity: SSHIdentity, reason: String
+    ) async throws -> (key: Data, passphrase: String?) {
+        do {
+            return try await store.secret(for: identity, reason: reason)
+        } catch {
+            throw MobileTransportError.keyLocked(identity.name, error.localizedDescription)
+        }
     }
 
     static func fingerprint(_ key: Data) -> String {

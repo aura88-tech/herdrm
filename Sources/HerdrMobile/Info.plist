@@ -37,6 +37,8 @@
 	<string>public.app-category.developer-tools</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Herdrm uses the camera to scan the pairing code shown on your Mac.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Herdrm uses Face ID to unlock the SSH keys you chose to protect.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Herdrm connects to your Macs over SSH on your local network to reach the herdr session running on them.</string>
 	<key>UILaunchScreen</key>

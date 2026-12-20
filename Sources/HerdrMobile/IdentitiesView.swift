@@ -10,6 +10,9 @@ struct IdentitiesView: View {
     @State private var identities = SSHIdentityStore.shared.identities
     @State private var adding = false
     @State private var pendingDelete: SSHIdentity?
+    @State private var errorText: String?
+    /// The key whose Face ID couldn't be turned off; the alert offers to remove it.
+    @State private var failedIdentity: SSHIdentity?
 
     var body: some View {
         NavigationStack {
@@ -23,8 +26,15 @@ struct IdentitiesView: View {
                         IdentityRow(identity: identity)
                             .swipeActions {
                                 Button(String(localized: "Delete"), role: .destructive) { pendingDelete = identity }
+                                if identity.requiresAuthentication {
+                                    Button(String(localized: "Turn off Face ID")) { turnOffFaceID(identity) }
+                                        .tint(.orange)
+                                }
                             }
                             .contextMenu {
+                                if identity.requiresAuthentication {
+                                    Button(String(localized: "Turn off Face ID")) { turnOffFaceID(identity) }
+                                }
                                 Button(String(localized: "Delete"), role: .destructive) { pendingDelete = identity }
                             }
                     }
@@ -46,6 +56,17 @@ struct IdentitiesView: View {
             .sheet(isPresented: $adding, onDismiss: reload) {
                 AddIdentitySheet { _ in }
             }
+            .alert(
+                String(localized: "Couldn't turn off Face ID"),
+                isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })
+            ) {
+                Button(String(localized: "OK"), role: .cancel) {}
+                if let failed = failedIdentity {
+                    Button(String(localized: "Remove This Key…"), role: .destructive) { pendingDelete = failed }
+                }
+            } message: {
+                Text(errorText ?? "")
+            }
             .confirmationDialog(
                 String(localized: "Delete this key?"),
                 isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
@@ -59,6 +80,18 @@ struct IdentitiesView: View {
             } message: {
                 Text(String(localized: "It is erased from this iPhone. Servers that use it need another key to sign in."))
             }
+        }
+    }
+
+    private func turnOffFaceID(_ identity: SSHIdentity) {
+        Task {
+            do {
+                try await SSHIdentityStore.shared.removeAuthentication(identity.id)
+            } catch {
+                failedIdentity = identity
+                errorText = error.localizedDescription
+            }
+            reload()
         }
     }
 
@@ -227,12 +260,39 @@ struct IdentityPicker: View {
     @Binding var identityID: UUID?
     @State private var identities = SSHIdentityStore.shared.identities
     @State private var adding = false
+    @State private var faceIDError: String?
+    @State private var failedIdentity: SSHIdentity?
+    @State private var removingFailed = false
 
     var body: some View {
         Picker(String(localized: "Key"), selection: $identityID) {
             Text(String(localized: "Automatic")).tag(UUID?.none)
             ForEach(identities) { identity in
                 Text(identity.name).tag(UUID?.some(identity.id))
+            }
+        }
+        // The Face ID requirement belongs to the key: with "Automatic" any
+        // protected key may be tried, so each of them can be turned off here.
+        ForEach(identities.filter { $0.requiresAuthentication && (identityID == nil || identityID == $0.id) }) { identity in
+            Button(String(localized: "Turn off Face ID for \(identity.name)")) { turnOffFaceID(identity) }
+        }
+        if let message = faceIDError {
+            Text(message).font(.footnote).foregroundStyle(.red)
+            if let failed = failedIdentity {
+                Button(String(localized: "Remove \(failed.name)…"), role: .destructive) { removingFailed = true }
+                    .confirmationDialog(
+                        String(localized: "Remove this key?"), isPresented: $removingFailed, titleVisibility: .visible
+                    ) {
+                        Button(String(localized: "Remove \(failed.name)"), role: .destructive) {
+                            SSHIdentityStore.shared.remove(failed.id)
+                            if identityID == failed.id { identityID = nil }
+                            identities = SSHIdentityStore.shared.identities
+                            failedIdentity = nil
+                            faceIDError = nil
+                        }
+                    } message: {
+                        Text(String(localized: "It is erased from this iPhone. Add the key again from its file, then choose whether it needs Face ID."))
+                    }
             }
         }
         Button(String(localized: "Add Key…")) { adding = true }
@@ -242,5 +302,19 @@ struct IdentityPicker: View {
                     identityID = identity.id
                 }
             }
+    }
+
+    private func turnOffFaceID(_ identity: SSHIdentity) {
+        Task {
+            do {
+                try await SSHIdentityStore.shared.removeAuthentication(identity.id)
+                faceIDError = nil
+                failedIdentity = nil
+            } catch {
+                faceIDError = error.localizedDescription
+                failedIdentity = identity
+            }
+            identities = SSHIdentityStore.shared.identities
+        }
     }
 }
