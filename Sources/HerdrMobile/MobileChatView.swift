@@ -155,6 +155,8 @@ struct MobileChatView: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
+        // Simultaneous, so taps still reach choice buttons and text selection.
+        .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
     private var fallback: some View {
         let (heading, detail): (String, String) = {
             switch model.availability {
