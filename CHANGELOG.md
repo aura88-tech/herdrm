@@ -9,6 +9,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### Added
 
+- **iPhone: turn off Face ID for a key.** *Turn off Face ID* (swipe or long-press a key under Keys, or in the server form under the key picker) asks once and stores the key again without the requirement. If the key can't be unlocked at all, the same place offers to remove it so you can import it again.
+
 - **iPhone: quick filter for servers and spaces.** A search bar on the main screen narrows the spaces to those with an agent matching what you type, or whose own name matches (then all its agents stay). Matching is by word, like ⌘K on the Mac. With one space left the list shows its agents instead, and tapping one opens it. The filter stays inside an opened space, hides terminals while active, and clears when you switch server.
 
 - **iPhone: send a PDF to an agent from the chat.** The composer has a **+** button with *Document*; pick a PDF and it uploads to the agent's device (into the same private `~/.cache/herdrm/attachments` the Mac app uses, up to 50 MB), shows as a chip you can remove, and its path goes into the prompt with your message. If sending fails the file stays attached. Photos and Camera come later.
@@ -32,6 +34,8 @@ the Sparkle update description — a release without a section here fails CI.
 - **⌘K matches by word.** `ckl pi` now finds `ckl-pi`: a space, dash, underscore, dot, slash and colon separate words alike, and every word you type has to appear in the name, in any order.
 
 ### Fixed
+
+- **iPhone: a key that Face ID could not unlock says why.** The unlock is now asked for explicitly, with the reason named: cancelled, not accepted, locked out, no passcode set, or Face ID not allowed for Herdrm (Settings › Apps › Herdrm › Face ID; the app now declares `NSFaceIDUsageDescription`). A failure while connecting is reported against the key instead of the vague "server accepted none of your keys", and a failed attempt no longer poisons the next one.
 
 - **iPhone: the keyboard closes when you tap the conversation.** Tapping the chat field raised the keyboard, and it stayed up until you selected text. A tap on the transcript now dismisses it.
 

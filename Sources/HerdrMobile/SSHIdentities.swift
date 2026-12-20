@@ -38,11 +38,13 @@ final class SSHIdentityStore {
 
     /// One Face ID covers the keys a connection tries, and a reconnect soon
     /// after, instead of one prompt per key.
-    private var context: LAContext = {
+    private var context = SSHIdentityStore.makeContext()
+
+    private static func makeContext() -> LAContext {
         let c = LAContext()
         c.touchIDAuthenticationAllowableReuseDuration = 120
         return c
-    }()
+    }
 
     private(set) var identities: [SSHIdentity] = []
 
@@ -61,6 +63,11 @@ final class SSHIdentityStore {
 
     enum StoreError: LocalizedError {
         case keychain(OSStatus)
+        /// Reading a key back failed; a Face ID / passcode check that didn't
+        /// pass or couldn't be shown reads differently from a failed save.
+        case keychainRead(OSStatus)
+        /// Face ID / the passcode didn't unlock the key.
+        case locked(KeyUnlockFailure)
         case passcodeRequired
 
         var errorDescription: String? {
@@ -69,6 +76,23 @@ final class SSHIdentityStore {
                 return String(localized: "Requiring Face ID needs a passcode on this device. Set one in Settings, or turn the option off.")
             case .keychain(let status):
                 return String(localized: "Couldn't save the key in the Keychain (\(Int(status))).")
+            case .keychainRead(let status):
+                return String(localized: "Couldn't read the key from the Keychain (\(Int(status))).")
+            case .locked(let failure):
+                switch failure {
+                case .cancelled:
+                    return String(localized: "Face ID was cancelled.")
+                case .notAccepted:
+                    return String(localized: "Face ID or the passcode wasn't accepted.")
+                case .lockedOut:
+                    return String(localized: "Face ID is locked after too many tries. Unlock the iPhone with its passcode, then try again.")
+                case .passcodeNotSet:
+                    return String(localized: "This iPhone has no passcode, so the key can't be unlocked. Set one in Settings.")
+                case .faceIDUnavailable:
+                    return String(localized: "Face ID isn't available to Herdrm. Allow it in Settings › Apps › Herdrm › Face ID.")
+                case .other(let code):
+                    return String(localized: "The key couldn't be unlocked (\(code)).")
+                }
             }
         }
     }
@@ -119,12 +143,56 @@ final class SSHIdentityStore {
         UserDefaults.standard.set(used, forKey: Self.lastUsedKey)
     }
 
-    /// The key file and passphrase, for one sign-in. May show Face ID.
-    func secret(for identity: SSHIdentity, reason: String) throws -> (key: Data, passphrase: String?) {
+    private var lastUnlock: Date?
+
+    /// Face ID or the passcode, asked for on its own so a refusal says why;
+    /// the Keychain then reads with the unlocked context and doesn't ask
+    /// again. One unlock covers the next two minutes.
+    private func unlock(reason: String) async throws {
+        if let lastUnlock, Date().timeIntervalSince(lastUnlock) < 120 { return }
+        let fresh = Self.makeContext()
+        fresh.localizedReason = reason
+        do {
+            _ = try await fresh.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        } catch {
+            throw StoreError.locked(KeyUnlockFailure(authCode: (error as NSError).code))
+        }
+        context = fresh
+        lastUnlock = Date()
+    }
+
+    /// The key file and passphrase, for one sign-in. Shows Face ID when the
+    /// key is protected.
+    func secret(for identity: SSHIdentity, reason: String) async throws -> (key: Data, passphrase: String?) {
+        if identity.requiresAuthentication { try await unlock(reason: reason) }
         context.localizedReason = reason
         let key = try read(account: "\(identity.id.uuidString).key")
         let passphrase = try? read(account: "\(identity.id.uuidString).passphrase")
         return (key, passphrase.map { String(decoding: $0, as: UTF8.self) })
+    }
+
+    /// Stores the key again without the Face ID / passcode requirement. Asks
+    /// for it one last time (reading the key needs it). If saving fails the
+    /// key goes back as it was, protected.
+    func removeAuthentication(_ id: UUID) async throws {
+        guard let i = identities.firstIndex(where: { $0.id == id }), identities[i].requiresAuthentication else { return }
+        let secrets = try await secret(for: identities[i], reason: String(localized: "Turn off Face ID for this key"))
+        let keyAccount = "\(id.uuidString).key", passAccount = "\(id.uuidString).passphrase"
+        do {
+            try store(secrets.key, account: keyAccount, protected: false)
+            if let passphrase = secrets.passphrase {
+                try store(Data(passphrase.utf8), account: passAccount, protected: false)
+            }
+        } catch {
+            try? store(secrets.key, account: keyAccount, protected: true)
+            if let passphrase = secrets.passphrase {
+                try? store(Data(passphrase.utf8), account: passAccount, protected: true)
+            }
+            throw error
+        }
+        guard let now = identities.firstIndex(where: { $0.id == id }) else { return }
+        identities[now].requiresAuthentication = false
+        saveList()
     }
 
     // MARK: Automatic choice
@@ -190,7 +258,14 @@ final class SSHIdentityStore {
         query[kSecUseAuthenticationContext as String] = context
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else { throw StoreError.keychain(status) }
+        guard status == errSecSuccess, let data = item as? Data else {
+            // A context that failed once can stay failed: start the next try clean.
+            if status == errSecAuthFailed || status == errSecUserCanceled {
+                context = Self.makeContext()
+                lastUnlock = nil
+            }
+            throw StoreError.keychainRead(status)
+        }
         return data
     }
 
