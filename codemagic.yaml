@@ -1,0 +1,43 @@
+# Codemagic build for the fork: HerdrMobile, ad-hoc signed IPA.
+# Started by hand from the Codemagic UI (no `triggering:` block, so pushes and
+# pull requests never start it). Fork identity: the upstream bundle ID and team
+# belong to the upstream owner, so we sign under our own.
+#
+# One-time setup in Codemagic (Teams > Code signing identities):
+#   - iOS certificates: upload the Apple Distribution .p12, reference name `herdrm_dist`
+#   - iOS provisioning profiles: upload the ad-hoc profile for
+#     com.aura88.herdrm-ios, reference name `herdrm_adhoc`
+workflows:
+  herdrm-ios-adhoc:
+    name: HerdrMobile ad-hoc IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: ad_hoc
+        bundle_identifier: com.aura88.herdrm-ios
+      vars:
+        TEAM_ID: G7BJ4PL2D7
+        BUNDLE_ID: com.aura88.herdrm-ios
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      # libghostty compiles a Metal shader; fetch the toolchain if missing.
+      - name: Metal toolchain
+        script: xcodebuild -downloadComponent MetalToolchain || true
+      - name: Generate project
+        script: xcodegen generate
+      - name: Apply signing profiles
+        script: xcode-project use-profiles
+      - name: Build IPA
+        script: |
+          xcode-project build-ipa \
+            --project HerdrM.xcodeproj \
+            --scheme HerdrMobile \
+            --archive-flags="-destination generic/platform=iOS -skipPackagePluginValidation \
+              PRODUCT_BUNDLE_IDENTIFIER=$BUNDLE_ID DEVELOPMENT_TEAM=$TEAM_ID \
+              CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
