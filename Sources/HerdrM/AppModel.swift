@@ -904,6 +904,25 @@ final class AppModel: ObservableObject {
     }
     @Published private(set) var pinReveal: PinReveal?
 
+    /// The agent ⌘P and ⌘U act on: the one on screen. A standalone shell or the Files view in
+    /// front of it is not an agent to pin, even though a pane is still selected behind it.
+    var selectedPinnableAgent: AgentEntry? {
+        guard selectedShellID == nil, !isFileManagerActive else { return nil }
+        return selectedEntry
+    }
+
+    /// ⌘P. Pins the agent on screen, to the top of the pinned ones; one already pinned stays put.
+    func pinSelectedAgent() {
+        guard let entry = selectedPinnableAgent, !isPinned(entry) else { return }
+        togglePin(entry)
+    }
+
+    /// ⌘U. Unpins the agent on screen; one that is not pinned is left alone.
+    func unpinSelectedAgent() {
+        guard let entry = selectedPinnableAgent, isPinned(entry) else { return }
+        togglePin(entry)
+    }
+
     func togglePin(_ entry: AgentEntry) {
         if pinnedAgents.contains(entry.id) {
             pinnedAgents.remove(entry.id)

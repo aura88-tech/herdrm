@@ -262,6 +262,19 @@ struct HerdrMApp: App {
 
                 Divider()
 
+                // The sidebar menu's Pin Agent / Unpin Agent for the agent on screen. Both stay
+                // enabled whenever there is one (each does nothing if it is already so):
+                // a key equivalent registered in the NSMenu is not refreshed when the
+                // commands body re-evaluates, so enabling by pinned state would go stale.
+                Button("Pin Agent") { focusedModel?.pinSelectedAgent() }
+                    .keyboardShortcut("p", modifiers: .command)
+                    .disabled(focusedModel?.selectedPinnableAgent == nil)
+                Button("Unpin Agent") { focusedModel?.unpinSelectedAgent() }
+                    .keyboardShortcut("u", modifiers: .command)
+                    .disabled(focusedModel?.selectedPinnableAgent == nil)
+
+                Divider()
+
                 // Eight items with FIXED shortcuts, enabled per axis — deliberately not
                 // four items whose shortcut follows the axis. Measured: `.disabled` IS
                 // revalidated when the menu opens, but a key equivalent already registered
