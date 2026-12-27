@@ -19,11 +19,17 @@ concurrency:
 jobs:
   compile:
     name: HerdrMobile compile (make mobile-build)
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Select Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "Using $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
       - name: Install XcodeGen
         run: brew install xcodegen
       # libghostty compiles a Metal shader; fetch the toolchain if the runner lacks it.
@@ -33,7 +39,7 @@ jobs:
 
   adhoc:
     name: Ad-hoc IPA
-    runs-on: macos-26
+    runs-on: macos-15
     env:
       # Fork identity: the upstream ID (sb.moe.herdrm-ios, team NCFNX3LJ83)
       # belongs to the upstream owner, so the fork signs under its own.
@@ -43,6 +49,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Select Xcode 26
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          echo "Using $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
 
       - name: Install XcodeGen
         run: brew install xcodegen
