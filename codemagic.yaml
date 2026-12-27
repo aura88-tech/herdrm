@@ -26,8 +26,17 @@ workflows:
       # libghostty compiles a Metal shader; fetch the toolchain if missing.
       - name: Metal toolchain
         script: xcodebuild -downloadComponent MetalToolchain || true
-      - name: Generate project
-        script: xcodegen generate
+      # use-profiles matches profiles by the project's own bundle ID/team, so
+      # the fork identity has to be in the generated project, not just passed as
+      # build flags (the first build failed with "requires a provisioning profile").
+      - name: Generate project with fork identity
+        script: |
+          sed -i '' \
+            -e "s/PRODUCT_BUNDLE_IDENTIFIER: sb.moe.herdrm-ios\$/PRODUCT_BUNDLE_IDENTIFIER: $BUNDLE_ID/" \
+            -e "s/DEVELOPMENT_TEAM: NCFNX3LJ83/DEVELOPMENT_TEAM: $TEAM_ID/" \
+            project.yml
+          grep -n "$BUNDLE_ID\|$TEAM_ID" project.yml
+          xcodegen generate
       - name: Apply signing profiles
         script: xcode-project use-profiles
       - name: Build IPA
