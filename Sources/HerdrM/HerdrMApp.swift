@@ -330,6 +330,8 @@ struct HerdrMApp: App {
                 .keyboardShortcut(.upArrow, modifiers: [.command, .control])
                 .disabled(focusedSplitAxis != .horizontal)
             }
+            // Nothing here prints, and the standard Print item would hold ⌘P, which is Pin Agent.
+            CommandGroup(replacing: .printItem) {}
             CommandGroup(replacing: .saveItem) {
                 // ⌘W closes the most local thing first: the split, then the
                 // selected standalone terminal, then the window. Server-owned
