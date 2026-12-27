@@ -1,4 +1,4 @@
-.PHONY: gen build run test kit-test uiux-test ssh-test mobile-build clean release install
+.PHONY: gen build run test kit-test uiux-test ssh-test mobile-build codemagic-deploy clean release install
 
 # HerdrMobile / HerdrSSH are arm64-only (libssh2 + OpenSSL xcframeworks).
 # Keep code signing on so Simulator Keychain (device SSH key) works; unsigned
@@ -81,6 +81,11 @@ ssh-test:
 # Compile gate for HerdrMobile + HerdrSSH.
 mobile-build: gen
 	$(MOBILE_BUILD)
+
+# Fork: Codemagic build -> Diawi install link (works from Linux, no Mac needed).
+# Needs ~/.config/codemagic.token and ~/.config/diawi.token; BRANCH=... overrides.
+codemagic-deploy:
+	./scripts/codemagic-deploy.sh
 
 test: kit-test
 
