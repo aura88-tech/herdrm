@@ -846,7 +846,7 @@ final class AppModel: ObservableObject {
     /// a few bytes and never match a row.
     @Published private(set) var pinnedAgents: Set<String> = []
     static let pinnedAgentsKey = "sidebar.pinnedAgents"
-    /// The pinned agents in the order they are shown, set by pinning (new ones go last) and by
+    /// The pinned agents in the order they are shown, set by pinning (a new one goes first) and by
     /// dragging. Kept apart from `pinnedAgents` so lists saved before it existed still load:
     /// an id missing here sorts after the listed ones.
     @Published private(set) var pinnedOrder: [String] = []
@@ -870,8 +870,8 @@ final class AppModel: ObservableObject {
             pinnedAgents.remove(entry.id)
             pinnedOrder.removeAll { $0 == entry.id }
         } else {
-            // Settle the order as it is on screen first, so the new pin goes below all of it.
-            pinnedOrder = settledPinnedOrder().filter { $0 != entry.id } + [entry.id]
+            // Settle the order as it is on screen first, then put the new pin above all of it.
+            pinnedOrder = [entry.id] + settledPinnedOrder().filter { $0 != entry.id }
             pinnedAgents.insert(entry.id)
             pinReveal = PinReveal(ref: entry.ref, generation: (pinReveal?.generation ?? 0) + 1)
         }
