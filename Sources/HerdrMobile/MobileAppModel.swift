@@ -1,5 +1,6 @@
 import Foundation
 import HerdrKit
+import HerdrSSH
 import SwiftUI
 
 /// Connection state for one device, mirroring the Mac app's session states.
