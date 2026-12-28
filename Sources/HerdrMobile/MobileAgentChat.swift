@@ -397,15 +397,13 @@ final class MobileAgentChatModel: ObservableObject {
         let keepsFormat = type.map { $0.conforms(to: .png) || $0.conforms(to: .jpeg) || $0.conforms(to: .gif) } ?? false
         let ext = keepsFormat ? (type?.preferredFilenameExtension ?? "jpg") : "jpg"
         upload(name: "photo-\(stamp).\(ext)") {
-            guard let data = try await item.loadTransferable(type: Data.self) else {
-                throw AttachError.unreadablePhoto
-            }
+            let data = try await Self.loadPhotoData(item)
             let bytes: Data
             if keepsFormat {
                 bytes = data
             } else {
                 guard let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.9) else {
-                    throw AttachError.unreadablePhoto
+                    throw AttachError.unreadablePhoto("unsupported image data")
                 }
                 bytes = jpeg
             }
@@ -414,6 +412,29 @@ final class MobileAgentChatModel: ObservableObject {
             }
             return bytes
         }
+    }
+
+    /// The picker's bytes. Data first; if the system refuses, the file it
+    /// hands out (some library items only load that way). Both failures are
+    /// named in the error, so the composer says why.
+    private static func loadPhotoData(_ item: PhotosPickerItem) async throws -> Data {
+        var reasons: [String] = []
+        do {
+            if let data = try await item.loadTransferable(type: Data.self) { return data }
+            reasons.append("no data")
+        } catch {
+            reasons.append(error.localizedDescription)
+        }
+        do {
+            if let picked = try await item.loadTransferable(type: PickedImageFile.self) {
+                defer { try? FileManager.default.removeItem(at: picked.url) }
+                return try Data(contentsOf: picked.url)
+            }
+            reasons.append("no file")
+        } catch {
+            reasons.append(error.localizedDescription)
+        }
+        throw AttachError.unreadablePhoto(reasons.joined(separator: "; "))
     }
 
     private func upload(name: String, load: @escaping @Sendable () async throws -> Data) {
@@ -431,7 +452,7 @@ final class MobileAgentChatModel: ObservableObject {
             } catch {
                 guard !Task.isCancelled, self?.attachment?.id == current.id else { return }
                 current.state = .failed(
-                    (error as? LocalizedError)?.errorDescription ?? String(localized: "Couldn't send the file.")
+                    (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 )
                 self?.attachment = current
             }
@@ -446,13 +467,13 @@ final class MobileAgentChatModel: ObservableObject {
 
     private enum AttachError: LocalizedError {
         case tooLarge(Int)
-        case unreadablePhoto
+        case unreadablePhoto(String)
         var errorDescription: String? {
             switch self {
             case .tooLarge(let megabytes):
                 return String(localized: "The file is larger than \(megabytes) MB.")
-            case .unreadablePhoto:
-                return String(localized: "Couldn't read the photo.")
+            case .unreadablePhoto(let detail):
+                return String(localized: "Couldn't read the photo: \(detail)")
             }
         }
     }
@@ -485,5 +506,20 @@ final class MobileAgentChatModel: ObservableObject {
     /// Interrupts the agent's current turn, as Esc does in its terminal.
     func interrupt() {
         Task { _ = await send(["esc"]) }
+    }
+}
+
+/// A picked library image as a file: the system copies it into a temporary
+/// location, which is moved aside before the picker removes it.
+private struct PickedImageFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            let copy = FileManager.default.temporaryDirectory
+                .appendingPathComponent("picked-\(UUID().uuidString)")
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return PickedImageFile(url: copy)
+        }
     }
 }
