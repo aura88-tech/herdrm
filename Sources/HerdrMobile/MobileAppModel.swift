@@ -972,27 +972,30 @@ final class MobileAppModel {
     /// waiting-on-you-first order.
     var agentsByActivity: [AgentInfo] {
         _ = revision
-        guard let session = selectedSession, let snapshot = session.snapshot,
-              let deviceID = selectedDeviceID else { return [] }
+        guard let snapshot = selectedSession?.snapshot else { return [] }
         let base = snapshot.agents.sorted {
             if $0.status.sortBucket != $1.status.sortBucket {
                 return $0.status.sortBucket < $1.status.sortBucket
             }
             return $0.paneID < $1.paneID
         }
-        // The later of: when its transcript was last written on the device,
-        // and when this phone saw it change or opened it.
-        func lastActive(_ agent: AgentInfo) -> Date {
-            let seen = activity.date(for: AgentActivity.key(deviceID: deviceID, paneID: agent.paneID))
-            return [seen, session.agentLastWrite[agent.paneID]].compactMap { $0 }.max() ?? .distantPast
-        }
         return base.enumerated()
             .sorted { lhs, rhs in
-                let d0 = lastActive(lhs.element), d1 = lastActive(rhs.element)
+                let d0 = lastActive(of: lhs.element) ?? .distantPast
+                let d1 = lastActive(of: rhs.element) ?? .distantPast
                 if d0 != d1 { return d0 > d1 }
                 return lhs.offset < rhs.offset
             }
             .map(\.element)
+    }
+
+    /// The later of: when its transcript was last written on the device, and
+    /// when this phone saw it change or opened it. Nil when neither is known.
+    func lastActive(of agent: AgentInfo) -> Date? {
+        _ = revision
+        guard let session = selectedSession, let deviceID = selectedDeviceID else { return nil }
+        let seen = activity.date(for: AgentActivity.key(deviceID: deviceID, paneID: agent.paneID))
+        return [seen, session.agentLastWrite[agent.paneID]].compactMap { $0 }.max()
     }
 
     func tabLabel(for agent: AgentInfo) -> String? {

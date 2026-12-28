@@ -11,20 +11,10 @@ struct MobileRootView: View {
     @State private var spaceRoute: SpaceRoute?
 
     var body: some View {
-        NavigationSplitView {
-            SidebarListView(model: model, spaceRoute: $spaceRoute)
-        } content: {
-            if spaceRoute != nil {
-                SpaceContentList(model: model)
-            } else {
-                ContentUnavailableView(
-                    String(localized: "No Space Selected"),
-                    systemImage: "folder",
-                    description: Text(String(localized: "Pick a space to see its agents and terminals."))
-                )
-            }
-        } detail: {
-            detail
+        splitView
+        .onChange(of: model.listOrder) { _, _ in
+            // The two layouts differ, so start the other one from the list.
+            spaceRoute = nil
         }
         .onChange(of: spaceRoute) { _, route in
             switch route {
@@ -47,6 +37,35 @@ struct MobileRootView: View {
         }
         .task {
             if model.selectedDeviceID != nil { model.connectSelected() }
+        }
+    }
+
+    /// By space: list → space → agent. By recent activity the agents are one flat
+    /// list, so there is no space screen in between: list → agent.
+    @ViewBuilder
+    private var splitView: some View {
+        if model.listOrder == .byActivity {
+            NavigationSplitView {
+                SidebarListView(model: model, spaceRoute: $spaceRoute)
+            } detail: {
+                detail
+            }
+        } else {
+            NavigationSplitView {
+                SidebarListView(model: model, spaceRoute: $spaceRoute)
+            } content: {
+                if spaceRoute != nil {
+                    SpaceContentList(model: model)
+                } else {
+                    ContentUnavailableView(
+                        String(localized: "No Space Selected"),
+                        systemImage: "folder",
+                        description: Text(String(localized: "Pick a space to see its agents and terminals."))
+                    )
+                }
+            } detail: {
+                detail
+            }
         }
     }
 
@@ -294,7 +313,25 @@ private struct SidebarListView: View {
     private var spacesSection: some View {
         let filter = model.spaceFilter
         return Section(spacesTitle(filter)) {
-            if let only = filter.onlySpace {
+            if model.listOrder == .byActivity {
+                let matching = Set(filter.agents.map(\.paneID))
+                let agents = model.agentsByActivity.filter { !filter.isFiltering || matching.contains($0.paneID) }
+                if agents.isEmpty {
+                    Text(filter.isFiltering ? String(localized: "No matches") : String(localized: "No agents"))
+                        .foregroundStyle(.secondary)
+                        .font(.callout)
+                }
+                ForEach(agents) { agent in
+                    NavigationLink(value: SpaceRoute.agent(space: agent.workspaceID, pane: agent.paneID)) {
+                        AgentRow(
+                            agent: agent,
+                            title: agent.title(tabLabel: model.tabLabel(for: agent)),
+                            spaceName: model.spaceName(for: agent.workspaceID),
+                            lastActive: model.lastActive(of: agent)
+                        )
+                    }
+                }
+            } else if let only = filter.onlySpace {
                 ForEach(filter.agents) { agent in
                     NavigationLink(value: SpaceRoute.agent(space: only.workspaceID, pane: agent.paneID)) {
                         AgentRow(
@@ -314,21 +351,6 @@ private struct SidebarListView: View {
                     NavigationLink(value: SpaceRoute.space(space.workspaceID)) {
                         SpaceRow(label: space.label, systemImage: "folder", count: nil,
                                  selected: spaceRoute == .space(space.workspaceID))
-                    }
-                }
-            } else if model.listOrder == .byActivity {
-                if model.agentsByActivity.isEmpty {
-                    Text(String(localized: "No agents"))
-                        .foregroundStyle(.secondary)
-                        .font(.callout)
-                }
-                ForEach(model.agentsByActivity) { agent in
-                    NavigationLink(value: SpaceRoute.agent(space: agent.workspaceID, pane: agent.paneID)) {
-                        AgentRow(
-                            agent: agent,
-                            title: agent.title(tabLabel: model.tabLabel(for: agent)),
-                            spaceName: model.spaceName(for: agent.workspaceID)
-                        )
                     }
                 }
             } else {
@@ -356,8 +378,8 @@ private struct SidebarListView: View {
     }
 
     private func spacesTitle(_ filter: SpaceAgentFilter.Result) -> String {
+        if model.listOrder == .byActivity { return String(localized: "Recent agents") }
         if let only = filter.onlySpace { return String(localized: "Agents in \(only.label)") }
-        if model.listOrder == .byActivity, !filter.isFiltering { return String(localized: "Recent agents") }
         return String(localized: "Spaces")
     }
 }
@@ -493,6 +515,8 @@ private struct AgentRow: View {
     let agent: AgentInfo
     let title: String
     let spaceName: String
+    /// Shown on the right when given: what the recent-activity order is based on.
+    var lastActive: Date?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -510,6 +534,12 @@ private struct AgentRow: View {
                 .lineLimit(1)
             }
             Spacer()
+            if let lastActive {
+                Text(lastActive.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             if agent.status == .blocked {
                 Text(String(localized: "needs input"))
                     .font(.caption2)
