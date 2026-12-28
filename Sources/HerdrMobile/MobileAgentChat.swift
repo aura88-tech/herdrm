@@ -1,6 +1,8 @@
 import Foundation
 import HerdrKit
+import PhotosUI
 import SwiftUI
+import UIKit
 
 /// A transport that can run a short command on the device (SSH). The chat reads
 /// the agent's transcript this way; without one it still answers choices and
@@ -375,20 +377,53 @@ final class MobileAgentChatModel: ObservableObject {
     /// Reads the picked file and sends it to the device; the composer shows it
     /// as a chip until the message goes out.
     func attach(fileAt url: URL) {
+        upload(name: url.lastPathComponent) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+            guard size <= AttachmentUpload.maximumBytes else {
+                throw AttachError.tooLarge(AttachmentUpload.maximumBytes / (1024 * 1024))
+            }
+            return try await Task.detached { try Data(contentsOf: url) }.value
+        }
+    }
+
+    /// Sends an image picked from the photo library. PNG, JPEG and GIF go as
+    /// they are; anything else (HEIC, the iPhone default) becomes a JPEG, since
+    /// agents cannot read HEIC.
+    func attach(photo item: PhotosPickerItem) {
+        let type = item.supportedContentTypes.first { $0.conforms(to: .image) }
+        let stamp = Int(Date().timeIntervalSince1970)
+        let keepsFormat = type.map { $0.conforms(to: .png) || $0.conforms(to: .jpeg) || $0.conforms(to: .gif) } ?? false
+        let ext = keepsFormat ? (type?.preferredFilenameExtension ?? "jpg") : "jpg"
+        upload(name: "photo-\(stamp).\(ext)") {
+            guard let data = try await item.loadTransferable(type: Data.self) else {
+                throw AttachError.unreadablePhoto
+            }
+            let bytes: Data
+            if keepsFormat {
+                bytes = data
+            } else {
+                guard let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.9) else {
+                    throw AttachError.unreadablePhoto
+                }
+                bytes = jpeg
+            }
+            guard bytes.count <= AttachmentUpload.maximumBytes else {
+                throw AttachError.tooLarge(AttachmentUpload.maximumBytes / (1024 * 1024))
+            }
+            return bytes
+        }
+    }
+
+    private func upload(name: String, load: @escaping @Sendable () async throws -> Data) {
         guard let uploader = transport as? MobileAttachmentUploading else { return }
         uploadTask?.cancel()
-        let name = url.lastPathComponent
         var current = ChatAttachment(name: name, state: .uploading)
         attachment = current
         uploadTask = Task { [weak self] in
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
-                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= AttachmentUpload.maximumBytes else {
-                    throw AttachError.tooLarge(AttachmentUpload.maximumBytes / (1024 * 1024))
-                }
-                let data = try await Task.detached { try Data(contentsOf: url) }.value
+                let data = try await load()
                 let path = try await uploader.uploadAttachment(data, originalName: name)
                 guard !Task.isCancelled, self?.attachment?.id == current.id else { return }
                 current.state = .ready(path: path)
@@ -411,10 +446,13 @@ final class MobileAgentChatModel: ObservableObject {
 
     private enum AttachError: LocalizedError {
         case tooLarge(Int)
+        case unreadablePhoto
         var errorDescription: String? {
             switch self {
             case .tooLarge(let megabytes):
                 return String(localized: "The file is larger than \(megabytes) MB.")
+            case .unreadablePhoto:
+                return String(localized: "Couldn't read the photo.")
             }
         }
     }

@@ -9,6 +9,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### iPhone
 
+- **iPhone: send a photo to an agent from the chat.** The **+** menu in the composer now has *Photo Library* next to *Document*; pick an image and it goes to the agent's device the same way as a PDF. PNG, JPEG and GIF are sent as they are; HEIC (the iPhone default) is converted to JPEG, since agents cannot read HEIC. The same 50 MB ceiling applies.
+
 - **iPhone: chat and terminal open on servers reached over a slow or relayed link.** Opening a conversation pulled up to 3 MB of the transcript at once; over a Tailscale relay that took about 19 s, past the 20 s limit, so the chat failed with `timedOut` and the terminal on the same connection with `connectionInvalidated`. The chat now reads 256 KB at a time (the end of the conversation first).
 
 - **iPhone: the keyboard closes when you tap the conversation.** Tapping the chat field raised the keyboard, and it stayed up until you selected text. A tap on the transcript now dismisses it.

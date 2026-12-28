@@ -1,4 +1,5 @@
 import HerdrKit
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -73,6 +74,8 @@ struct MobileChatView: View {
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
     @State private var pickingDocument = false
+    @State private var pickingPhoto = false
+    @State private var photoItem: PhotosPickerItem?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -210,14 +213,21 @@ struct MobileChatView: View {
         .fileImporter(isPresented: $pickingDocument, allowedContentTypes: [.pdf]) { result in
             if case .success(let url) = result { model.attach(fileAt: url) }
         }
+        .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
+            model.attach(photo: item)
+            photoItem = nil
+        }
     }
 
     private var composerRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             if model.canAttach {
-                // One kind for now; photos and the camera join this menu later.
+                // Documents and photos; the camera joins this menu later.
                 Menu {
                     Button(String(localized: "Document"), systemImage: "doc") { pickingDocument = true }
+                    Button(String(localized: "Photo Library"), systemImage: "photo") { pickingPhoto = true }
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 16, weight: .semibold))
