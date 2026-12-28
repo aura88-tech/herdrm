@@ -16,6 +16,8 @@ enum MobileConnectionState: Equatable {
     }
 }
 
+private struct SnapshotEnvelope: Codable { let snapshot: SessionSnapshot }
+
 /// One device's live herdr view: transport + snapshot + event pump.
 @MainActor
 final class MobileDeviceSession {
@@ -28,6 +30,10 @@ final class MobileDeviceSession {
     private var lastSnapshotWrite = Date.distantPast
     /// Called with every snapshot the server sends.
     var onSnapshot: ((SessionSnapshot) -> Void)?
+    /// When each agent (by pane) last wrote to its transcript, from the device.
+    private(set) var agentLastWrite: [String: Date] = [:]
+    private var lastActivityScan = Date.distantPast
+    private var activityScanRunning = false
     private(set) var transport: MobileTransport?
     private var eventTask: Task<Void, Never>?
     private var refreshDebounceTask: Task<Void, Never>?
@@ -72,6 +78,7 @@ final class MobileDeviceSession {
             snapshot = cached.snapshot
             snapshotSavedAt = cached.savedAt
             snapshotIsCached = true
+            agentLastWrite = (cached.lastWrites ?? [:]).mapValues { Date(timeIntervalSince1970: $0) }
         }
     }
 
@@ -122,6 +129,7 @@ final class MobileDeviceSession {
         state = .connecting
         onChange?()
         var attempt = 0
+        var attempting: MobileTransport?
         while true {
             attempt += 1
             do {
@@ -135,18 +143,30 @@ final class MobileDeviceSession {
                 case .tailcat:
                     transport = try await TailcatMobileTransport.connect(device: device)
                 }
-                setPhase(.checkingHerdr)
-                let pong = try await transport.request(
-                    method: "ping", params: .object([:]), as: PingResult.self
-                )
-                guard pong.protocolVersion >= 17 else {
-                    await transport.close()
-                    throw HerdrError.incompatibleProtocol(pong.protocolVersion)
+                attempting = transport
+                // The snapshot says which herdr this is, so it doubles as the
+                // check; a separate ping would cost a round trip.
+                setPhase(.loadingList)
+                let fetched = try await transport.request(
+                    method: "session.snapshot", as: SnapshotEnvelope.self
+                ).snapshot
+                var version = fetched.version
+                var protocolVersion = fetched.protocolVersion
+                if version == nil || protocolVersion == nil {
+                    setPhase(.checkingHerdr)
+                    let pong = try await transport.request(
+                        method: "ping", params: .object([:]), as: PingResult.self
+                    )
+                    version = pong.version
+                    protocolVersion = pong.protocolVersion
+                }
+                guard (protocolVersion ?? 0) >= 17 else {
+                    throw HerdrError.incompatibleProtocol(protocolVersion ?? 0)
                 }
                 self.transport = transport
-                state = .connected(version: pong.version)
-                setPhase(.loadingList)
-                await refresh()
+                attempting = nil
+                state = .connected(version: version ?? "")
+                adopt(fetched)
                 phase = nil
                 lastError = nil
                 lastFailureAt = nil
@@ -155,6 +175,14 @@ final class MobileDeviceSession {
                 startLiveness()
                 break
             } catch {
+                await attempting?.close()
+                attempting = nil
+                if case HerdrError.remoteHerdrDown = error, attempt < 3 {
+                    // The remembered socket path may be stale; look it up again.
+                    SSHDirectTransport.forgetSocketPath(for: device)
+                    log.add(String(localized: "herdr didn't answer at the remembered path; looking it up again."))
+                    continue
+                }
                 if attempt < 3, MobileConnectionErrors.isRetryable(error), !Task.isCancelled {
                     log.add(String(localized: "Attempt \(attempt) failed: \(MobileConnectionErrors.describe(error)) Trying again."))
                     try? await Task.sleep(for: .seconds(1))
@@ -324,10 +352,9 @@ final class MobileDeviceSession {
     private func performRefresh() async -> Bool {
         guard let transport else { return false }
         let generation = statusGeneration
-        struct Envelope: Codable { let snapshot: SessionSnapshot }
         do {
             let fetched = try await transport.request(
-                method: "session.snapshot", as: Envelope.self
+                method: "session.snapshot", as: SnapshotEnvelope.self
             ).snapshot
             guard !Task.isCancelled, self.transport === transport else {
                 return false
@@ -336,12 +363,7 @@ final class MobileDeviceSession {
                 refreshRequested = true
                 return true
             }
-            snapshot = fetched
-            snapshotIsCached = false
-            snapshotSavedAt = Date()
-            persistSnapshot(fetched)
-            onSnapshot?(fetched)
-            onChange?()
+            adopt(fetched)
             return true
         } catch {
             // A failed refresh keeps the last snapshot; the event pump's own
@@ -350,12 +372,46 @@ final class MobileDeviceSession {
         }
     }
 
+    /// Makes a snapshot from the server the one on screen.
+    private func adopt(_ fetched: SessionSnapshot) {
+        snapshot = fetched
+        snapshotIsCached = false
+        snapshotSavedAt = Date()
+        persistSnapshot(fetched)
+        scanActivityIfDue()
+        onSnapshot?(fetched)
+        onChange?()
+    }
+
+    /// Reads every agent's last transcript write in one command, at most every
+    /// 30 s, then tells the list to re-sort.
+    private func scanActivityIfDue() {
+        guard !activityScanRunning, Date().timeIntervalSince(lastActivityScan) > 30,
+              let runner = transport as? MobileCommandRunning,
+              let agents = snapshot?.agents, !agents.isEmpty else { return }
+        activityScanRunning = true
+        lastActivityScan = Date()
+        Task { @MainActor [weak self] in
+            defer { self?.activityScanRunning = false }
+            guard let output = try? await runner.runCommand(MobileActivityScan.command, timeout: .seconds(20)),
+                  let self else { return }
+            let found = MobileActivityScan.lastWrites(output: output.stdout, agents: agents)
+            if found != self.agentLastWrite {
+                self.agentLastWrite = found.merging(self.agentLastWrite) { new, _ in new }
+                self.onChange?()
+            }
+        }
+    }
+
     /// At most one write every 5 s: events can refresh the snapshot often.
     private func persistSnapshot(_ snapshot: SessionSnapshot) {
         guard Date().timeIntervalSince(lastSnapshotWrite) > 5 else { return }
         lastSnapshotWrite = Date()
         MobileCache.write(
-            CachedSnapshot(savedAt: Date(), snapshot: snapshot),
+            CachedSnapshot(
+                savedAt: Date(), snapshot: snapshot,
+                lastWrites: agentLastWrite.mapValues(\.timeIntervalSince1970)
+            ),
             name: CachedSnapshot.name(for: device.id), prefix: "snapshot", keepNewest: 20
         )
     }
@@ -916,14 +972,27 @@ final class MobileAppModel {
     /// waiting-on-you-first order.
     var agentsByActivity: [AgentInfo] {
         _ = revision
-        guard let snapshot = selectedSession?.snapshot, let deviceID = selectedDeviceID else { return [] }
+        guard let session = selectedSession, let snapshot = session.snapshot,
+              let deviceID = selectedDeviceID else { return [] }
         let base = snapshot.agents.sorted {
             if $0.status.sortBucket != $1.status.sortBucket {
                 return $0.status.sortBucket < $1.status.sortBucket
             }
             return $0.paneID < $1.paneID
         }
-        return activity.ordered(base) { AgentActivity.key(deviceID: deviceID, paneID: $0.paneID) }
+        // The later of: when its transcript was last written on the device,
+        // and when this phone saw it change or opened it.
+        func lastActive(_ agent: AgentInfo) -> Date {
+            let seen = activity.date(for: AgentActivity.key(deviceID: deviceID, paneID: agent.paneID))
+            return [seen, session.agentLastWrite[agent.paneID]].compactMap { $0 }.max() ?? .distantPast
+        }
+        return base.enumerated()
+            .sorted { lhs, rhs in
+                let d0 = lastActive(lhs.element), d1 = lastActive(rhs.element)
+                if d0 != d1 { return d0 > d1 }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
     }
 
     func tabLabel(for agent: AgentInfo) -> String? {

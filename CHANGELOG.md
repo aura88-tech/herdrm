@@ -9,6 +9,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### iPhone
 
+- **iPhone: *By recent activity* uses the agents' real last activity.** The order comes from when each agent last wrote to its session file on the server (one short command, at most every 30 s), so it is right from the first launch, including for agents you never opened on the phone. Connecting is about two seconds faster: the server's snapshot doubles as the version check (no separate ping), and the server's herdr socket path is remembered.
+
 - **iPhone: sort agents by recent activity.** A button in the top bar switches the main screen between *By space* (as before) and *By recent activity*: one list of every agent on the server, the one with the latest activity first, whatever its space. Activity is a status or revision change in the agent, or you opening it. The choice is remembered.
 
 - **iPhone: the list and the chat show at once.** The last server list and each chat's recent history are kept on the phone, so after a pause or a relaunch they are on screen right away (marked *Showing the list saved … ago*) while the connection comes back; fresh data replaces them. The list stays tappable while the connection is down: an agent you open waits for it.

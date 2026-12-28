@@ -57,6 +57,8 @@ enum MobileCache {
 struct CachedSnapshot: Codable, Sendable {
     let savedAt: Date
     let snapshot: SessionSnapshot
+    /// Last transcript write per pane (unix seconds); absent in older caches.
+    var lastWrites: [String: Double]? = nil
 
     static func name(for deviceID: UUID) -> String {
         MobileCache.fileName("snapshot", deviceID.uuidString)

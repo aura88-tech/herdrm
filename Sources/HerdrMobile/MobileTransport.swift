@@ -173,6 +173,9 @@ final class SSHDirectTransport: MobileTransport {
             let socketPath: String
             if let override = device.socketPath, !override.isEmpty {
                 socketPath = override
+            } else if let remembered = Self.rememberedSocketPath(for: device) {
+                // Saved from an earlier connection: skips a round trip.
+                socketPath = remembered
             } else {
                 // sshd exec is not a login shell, but $HOME is always set.
                 let result = try await connection.execute(
@@ -182,6 +185,7 @@ final class SSHDirectTransport: MobileTransport {
                       home.hasPrefix("/")
                 else { throw MobileTransportError.homeProbeFailed }
                 socketPath = home + "/.config/herdr/herdr.sock"
+                Self.rememberSocketPath(socketPath, for: device)
             }
             return SSHDirectTransport(connection: connection, socketPath: socketPath, relayStream: relayStream)
         } catch {
@@ -189,6 +193,22 @@ final class SSHDirectTransport: MobileTransport {
             relayStream?.close()
             throw error
         }
+    }
+
+    private static func socketPathKey(for device: MobileDevice) -> String {
+        "mobile.socketPath.\(device.id.uuidString).\(device.username)@\(device.host):\(device.port)"
+    }
+
+    static func rememberedSocketPath(for device: MobileDevice) -> String? {
+        UserDefaults.standard.string(forKey: socketPathKey(for: device))
+    }
+
+    static func rememberSocketPath(_ path: String, for device: MobileDevice) {
+        UserDefaults.standard.set(path, forKey: socketPathKey(for: device))
+    }
+
+    static func forgetSocketPath(for device: MobileDevice) {
+        UserDefaults.standard.removeObject(forKey: socketPathKey(for: device))
     }
 
     /// Signs in with the device's chosen key, or tries them in turn the way
