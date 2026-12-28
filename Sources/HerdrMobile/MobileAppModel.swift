@@ -8,6 +8,11 @@ enum MobileConnectionState: Equatable {
     case connecting
     case connected(version: String)
     case failed(String)
+
+    var isConnected: Bool {
+        if case .connected = self { return true }
+        return false
+    }
 }
 
 /// One device's live herdr view: transport + snapshot + event pump.
@@ -25,54 +30,198 @@ final class MobileDeviceSession {
     private var refreshRequested = false
     private var statusGeneration: UInt64 = 0
     private var probing = false
+    /// The attempt in flight; everyone who needs a connection waits on this one.
+    private var connectTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var livenessTask: Task<Void, Never>?
+    private var lastError: Error?
+    private var lastFailureAt: Date?
+    /// Which step of the attempt in flight, for the server list.
+    private(set) var phase: MobileConnectPhase?
+    let log = MobileConnectionLog()
 
     var onChange: (() -> Void)?
+
+    /// What chat and terminal screens use: always there, and it reconnects
+    /// for them instead of handing out a dead transport.
+    private(set) lazy var proxy: SessionTransportProxy = {
+        let link = SessionTransportProxy.Link(
+            ready: { [weak self] in
+                guard let self else { throw SSHError.connectionInvalidated }
+                return try await self.readyTransport()
+            },
+            failed: { [weak self] transport, error in
+                await self?.noteFailure(of: transport, error: error)
+            }
+        )
+        return device.kind == .tailcat
+            ? SessionTransportProxy(link: link)
+            : SSHSessionTransportProxy(link: link)
+    }()
 
     init(device: MobileDevice) {
         self.device = device
     }
 
+    /// Connects, or waits for the attempt already running. Safe to call from
+    /// anywhere, any number of times.
     func connect() async {
-        if case .connecting = state { return }
+        if let task = connectTask {
+            await task.value
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            await self?.performConnect()
+            self?.connectTask = nil
+        }
+        connectTask = task
+        await task.value
+    }
+
+    private func performConnect() async {
         guard !probing else { return }
         // Back from the background (or an app switch) the old connection is
         // usually still up: keep it, with its open terminals, when it answers.
         if case .connected = state, let transport {
             probing = true
+            log.begin(device.name)
+            log.add(String(localized: "Checking the existing connection…"))
             let alive = await Self.answers(transport)
             probing = false
             if alive, self.transport === transport {
+                log.add(String(localized: "The existing connection answers."))
                 if eventTask == nil { startEventPump() }
+                if livenessTask == nil { startLiveness() }
                 await refresh()
                 return
             }
+            log.add(String(localized: "The existing connection is dead; reconnecting."))
+        } else {
+            log.begin(device.name)
         }
         await dropTransport()
         state = .connecting
         onChange?()
-        do {
-            let transport: MobileTransport
-            switch device.kind {
-            case .ssh, .relay:
-                transport = try await SSHDirectTransport.connect(device: device)
-            case .tailcat:
-                transport = try await TailcatMobileTransport.connect(device: device)
+        var attempt = 0
+        while true {
+            attempt += 1
+            do {
+                setPhase(.dialing(attempt: attempt, tunnel: device.looksLikeTailscale))
+                let transport: MobileTransport
+                switch device.kind {
+                case .ssh, .relay:
+                    transport = try await SSHDirectTransport.connect(device: device) { [weak self] phase in
+                        Task { @MainActor in self?.setPhase(phase) }
+                    }
+                case .tailcat:
+                    transport = try await TailcatMobileTransport.connect(device: device)
+                }
+                setPhase(.checkingHerdr)
+                let pong = try await transport.request(
+                    method: "ping", params: .object([:]), as: PingResult.self
+                )
+                guard pong.protocolVersion >= 17 else {
+                    await transport.close()
+                    throw HerdrError.incompatibleProtocol(pong.protocolVersion)
+                }
+                self.transport = transport
+                state = .connected(version: pong.version)
+                setPhase(.loadingList)
+                await refresh()
+                phase = nil
+                lastError = nil
+                lastFailureAt = nil
+                log.add(String(localized: "Connected."))
+                startEventPump()
+                startLiveness()
+                break
+            } catch {
+                if attempt < 3, MobileConnectionErrors.isRetryable(error), !Task.isCancelled {
+                    log.add(String(localized: "Attempt \(attempt) failed: \(MobileConnectionErrors.describe(error)) Trying again."))
+                    try? await Task.sleep(for: .seconds(1))
+                    continue
+                }
+                phase = nil
+                lastError = error
+                lastFailureAt = Date()
+                let reason = MobileConnectionErrors.describe(error)
+                log.add(String(localized: "Failed: \(reason)"))
+                state = .failed(reason)
+                break
             }
-            let pong = try await transport.request(
-                method: "ping", params: .object([:]), as: PingResult.self
-            )
-            guard pong.protocolVersion >= 17 else {
-                await transport.close()
-                throw HerdrError.incompatibleProtocol(pong.protocolVersion)
-            }
-            self.transport = transport
-            state = .connected(version: pong.version)
-            await refresh()
-            startEventPump()
-        } catch {
-            state = .failed((error as? LocalizedError)?.errorDescription ?? "\(error)")
         }
         onChange?()
+    }
+
+    private func setPhase(_ newPhase: MobileConnectPhase) {
+        phase = newPhase
+        log.add(newPhase.title)
+        onChange?()
+    }
+
+    /// A connected transport for a screen's request: waits for an attempt in
+    /// flight, connects if there is none, and gives up quickly while the
+    /// last attempt has only just failed (screens poll; don't hammer).
+    func readyTransport() async throws -> MobileTransport {
+        if let task = connectTask { await task.value }
+        if case .connected = state, let transport { return transport }
+        if let failedAt = lastFailureAt, Date().timeIntervalSince(failedAt) < 5, let lastError {
+            throw lastError
+        }
+        await connect()
+        if case .connected = state, let transport { return transport }
+        throw lastError ?? SSHError.connectionFailed
+    }
+
+    /// A screen's request failed on `failed`. If that connection really is
+    /// gone (or the error says so), reconnect and let the caller retry.
+    func noteFailure(of failed: MobileTransport, error: Error) async {
+        guard transport === failed else {
+            if let task = connectTask { await task.value }
+            return
+        }
+        if !MobileConnectionErrors.isDefinitelyDead(error), await Self.answers(failed) {
+            return // the link is fine; the error was about that one request
+        }
+        guard transport === failed else {
+            if let task = connectTask { await task.value }
+            return
+        }
+        log.add(String(localized: "Connection lost: \(MobileConnectionErrors.describe(error))"))
+        state = .failed(MobileConnectionErrors.describe(error))
+        onChange?()
+        await connect()
+    }
+
+    /// Reconnects on its own after the connection drops, with growing pauses.
+    private func autoReconnect() {
+        guard reconnectTask == nil else { return }
+        reconnectTask = Task { @MainActor [weak self] in
+            for delay in [0.0, 2, 5, 12] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self, !Task.isCancelled else { return }
+                await self.connect()
+                if case .connected = self.state { break }
+            }
+            self?.reconnectTask = nil
+        }
+    }
+
+    /// While connected, a ping every 20 s finds a link that died quietly
+    /// (the phone slept, the tunnel went away) before a screen trips on it.
+    private func startLiveness() {
+        livenessTask?.cancel()
+        livenessTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                guard let self, !Task.isCancelled else { return }
+                guard case .connected = self.state, let transport = self.transport,
+                      !self.probing, self.connectTask == nil else { continue }
+                if !(await Self.answers(transport)) {
+                    await self.noteFailure(of: transport, error: SSHError.connectionInvalidated)
+                }
+            }
+        }
     }
 
     /// Whether `transport` still answers a ping within a few seconds.
@@ -96,6 +245,8 @@ final class MobileDeviceSession {
     private func dropTransport() async {
         eventTask?.cancel()
         eventTask = nil
+        livenessTask?.cancel()
+        livenessTask = nil
         if let transport {
             self.transport = nil
             await transport.close()
@@ -103,6 +254,12 @@ final class MobileDeviceSession {
     }
 
     func disconnect() async {
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        livenessTask?.cancel()
+        livenessTask = nil
+        connectTask?.cancel()
+        connectTask = nil
         eventTask?.cancel()
         eventTask = nil
         refreshDebounceTask?.cancel()
@@ -220,8 +377,10 @@ final class MobileDeviceSession {
             // UI offers Reconnect instead of silently going stale.
             guard let self, !Task.isCancelled else { return }
             if case .connected = self.state {
+                self.log.add(String(localized: "The event stream ended; the connection is gone."))
                 self.state = .failed(String(localized: "Connection lost"))
                 self.onChange?()
+                self.autoReconnect()
             }
         }
     }

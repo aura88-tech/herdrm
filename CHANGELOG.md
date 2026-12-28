@@ -9,6 +9,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### iPhone
 
+- **iPhone: a chat or terminal stays open across a reconnect.** Coming back to the app after a long pause used to blank the screen, drop the draft and show raw errors such as `connectionInvalidated`. Screens now talk to the server through the device's session, which reconnects on its own (it pings every 20 s to notice a dead link, retries the connection up to three times, and keeps trying after a drop), retries the request that failed, and lets the screen stay put with a *Reconnecting…* strip. A terminal that ended while the link was down attaches again when it returns. SSH errors now say what happened (for a Tailscale host: make sure Tailscale is on). The server list shows which step a connection is on (reaching the server, checking the key, signing in, finding herdr, loading the list), and **Details** shows how long each step took.
+
 - **iPhone: send a photo to an agent from the chat.** The **+** menu in the composer now has *Photo Library* next to *Document*; pick an image and it goes to the agent's device the same way as a PDF. PNG, JPEG and GIF are sent as they are; HEIC (the iPhone default) is converted to JPEG, since agents cannot read HEIC. The same 50 MB ceiling applies.
 
 - **iPhone: chat and terminal open on servers reached over a slow or relayed link.** Opening a conversation pulled up to 3 MB of the transcript at once; over a Tailscale relay that took about 19 s, past the 20 s limit, so the chat failed with `timedOut` and the terminal on the same connection with `connectionInvalidated`. The chat now reads 256 KB at a time (the end of the conversation first).

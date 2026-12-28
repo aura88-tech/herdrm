@@ -89,7 +89,10 @@ final class SSHDirectTransport: MobileTransport {
     /// authenticates (device key or Keychain password), and resolves the
     /// remote herdr socket path against the remote $HOME. A relay device
     /// reaches its Mac's sshd inside an end-to-end encrypted relay session.
-    static func connect(device: MobileDevice) async throws -> SSHDirectTransport {
+    static func connect(
+        device: MobileDevice,
+        progress: (@Sendable (MobileConnectPhase) -> Void)? = nil
+    ) async throws -> SSHDirectTransport {
         let connection: SSHConnection
         var relayStream: RelayStream?
         // The Mac's SSH host key as it reported it inside the Noise session.
@@ -120,6 +123,7 @@ final class SSHDirectTransport: MobileTransport {
             pinPort = device.port
         }
         do {
+            progress?(.hostKey)
             let hostKey = connection.hostKey
             let fingerprint = Self.fingerprint(hostKey.key)
             if let expectedHostKey, expectedHostKey != hostKey.key {
@@ -140,6 +144,7 @@ final class SSHDirectTransport: MobileTransport {
                 )
             }
 
+            progress?(.signingIn)
             switch device.authMethod {
             case .deviceKey:
                 // The private key stays in CryptoKit; libssh2 only ever sees
@@ -164,6 +169,7 @@ final class SSHDirectTransport: MobileTransport {
                 try await Self.authenticateWithIdentities(connection, device: device)
             }
 
+            progress?(.findingHerdr)
             let socketPath: String
             if let override = device.socketPath, !override.isEmpty {
                 socketPath = override

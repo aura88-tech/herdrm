@@ -21,9 +21,16 @@ struct MobileAgentDetailView: View {
     @State private var mode: Mode = .chat
     @StateObject private var chat: MobileAgentChatModel
 
+    /// The device's connection, for the banner over the screen.
+    let connection: MobileConnectionState
+    let reconnect: () -> Void
+
     init(transport: MobileTransport, agent: AgentInfo, title: String, terminalAvailable: Bool,
+         connection: MobileConnectionState = .idle, reconnect: @escaping () -> Void = {},
          chat: MobileAgentChatModel? = nil) {
         self.transport = transport
+        self.connection = connection
+        self.reconnect = reconnect
         self.agent = agent
         self.title = title
         self.terminalAvailable = terminalAvailable
@@ -39,7 +46,8 @@ struct MobileAgentDetailView: View {
                 if terminalAvailable {
                     // Attaches with --takeover, so it only runs while this tab is shown.
                     MobileTerminalScreen(transport: transport, target: .agent(paneID: agent.paneID),
-                                         paneID: agent.paneID, title: title)
+                                         paneID: agent.paneID, title: title,
+                                         isConnected: connection.isConnected)
                 } else {
                     ContentUnavailableView(
                         String(localized: "No Terminal over Tailcat"),
@@ -48,6 +56,9 @@ struct MobileAgentDetailView: View {
                     )
                 }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            ConnectionBanner(state: connection, retry: reconnect)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -949,5 +960,45 @@ private struct ChoiceCard: View {
         var label = String(localized: "Option \(option.number): \(option.label)")
         if let detail = option.detail { label += ". \(detail)" }
         return label
+    }
+}
+
+/// A thin strip over a chat or terminal while the device's connection is
+/// coming back or has failed, so the screen says what is going on instead of
+/// going blank.
+private struct ConnectionBanner: View {
+    let state: MobileConnectionState
+    let retry: () -> Void
+
+    var body: some View {
+        switch state {
+        case .connecting:
+            strip {
+                ProgressView().controlSize(.small)
+                Text(String(localized: "Reconnecting…"))
+            }
+        case .failed(let reason):
+            strip {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Text(reason).lineLimit(2)
+                Spacer(minLength: 4)
+                Button(String(localized: "Retry"), action: retry)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+        case .idle, .connected:
+            EmptyView()
+        }
+    }
+
+    private func strip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: 8, content: content)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.bar)
+            .accessibilityElement(children: .combine)
     }
 }

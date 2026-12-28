@@ -306,12 +306,17 @@ struct MobileTerminalScreen: View {
     @State private var composerText = ""
     @State private var keyboardShown = false
     private let title: String
+    /// Whether the device's connection is up; when it comes back after the
+    /// attach ended, the terminal attaches again by itself.
+    private let isConnected: Bool
 
-    init(transport: MobileTransport, target: TerminalAttachTarget, paneID: String, title: String) {
+    init(transport: MobileTransport, target: TerminalAttachTarget, paneID: String, title: String,
+         isConnected: Bool = true) {
         _session = StateObject(
             wrappedValue: MobileAttachSession(transport: transport, target: target, paneID: paneID)
         )
         self.title = title
+        self.isConnected = isConnected
     }
 
     var body: some View {
@@ -323,6 +328,12 @@ struct MobileTerminalScreen: View {
             }
             if case .ended(let reason) = session.status {
                 endedOverlay(reason)
+            }
+        }
+        .onChange(of: isConnected) { _, connected in
+            if connected, case .ended = session.status {
+                session.stop()
+                session.start()
             }
         }
         .navigationTitle(title)

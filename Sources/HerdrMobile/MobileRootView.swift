@@ -53,14 +53,18 @@ struct MobileRootView: View {
     @ViewBuilder
     private var detail: some View {
         if let agent = model.selectedAgent,
-           let transport = model.selectedSession?.transport {
+           let session = model.selectedSession {
             // The chat answers choices and sends prompts over herdr RPCs, so it
             // works over tailcat too; only the Terminal tab needs SSH.
+            // The session's proxy, not its raw transport: it outlives a
+            // reconnect, so this screen stays put while the link comes back.
             MobileAgentDetailView(
-                transport: transport,
+                transport: session.proxy,
                 agent: agent,
                 title: agent.title(tabLabel: model.tabLabel(for: agent)),
-                terminalAvailable: model.selectedDevice?.isTailcat != true
+                terminalAvailable: model.selectedDevice?.isTailcat != true,
+                connection: model.selectedConnectionState,
+                reconnect: { model.connectSelected() }
             )
             .id(agent.paneID)
         } else if let device = model.selectedDevice, device.isTailcat,
@@ -74,12 +78,13 @@ struct MobileRootView: View {
             )
         } else if let pane = model.selectedTerminalPane,
                   let terminalID = pane.terminalID,
-                  let transport = model.selectedSession?.transport {
+                  let session = model.selectedSession {
             MobileTerminalScreen(
-                transport: transport,
+                transport: session.proxy,
                 target: .terminal(terminalID: terminalID),
                 paneID: pane.paneID,
-                title: model.terminalLabel(for: pane)
+                title: model.terminalLabel(for: pane),
+                isConnected: model.selectedConnectionState.isConnected
             )
             .id(pane.paneID)
         } else {
@@ -105,6 +110,7 @@ private struct SidebarListView: View {
     @Bindable var model: MobileAppModel
     @Binding var spaceRoute: SpaceRoute?
     @State private var showKeys = false
+    @State private var showingConnectionLog = false
     @State private var editingDevice: MobileDevice?
     @State private var removingDevice: MobileDevice?
 
@@ -152,6 +158,7 @@ private struct SidebarListView: View {
             }
         }
         .sheet(isPresented: $showKeys) { IdentitiesView() }
+        .sheet(isPresented: $showingConnectionLog) { ConnectionDetailsView(model: model) }
         .sheet(item: $editingDevice) { AddDeviceSheet(model: model, editing: $0) }
         .confirmationDialog(
             removingDevice.map { String(localized: "Remove \($0.name)?") } ?? "",
@@ -216,10 +223,14 @@ private struct SidebarListView: View {
         if model.selectedSession != nil {
             switch model.selectedConnectionState {
             case .idle, .connecting:
-                HStack(spacing: 8) {
-                    ProgressView()
-                    Text(String(localized: "Connecting…"))
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text(model.selectedSession?.phase?.title ?? String(localized: "Connecting…"))
+                            .foregroundStyle(.secondary)
+                    }
+                    Button(String(localized: "Details")) { showingConnectionLog = true }
+                        .font(.caption)
                 }
                 .listRowSeparator(.hidden)
             case .failed(let reason):
@@ -227,9 +238,13 @@ private struct SidebarListView: View {
                     Text(reason)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Button(String(localized: "Reconnect")) { model.connectSelected() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                    HStack {
+                        Button(String(localized: "Reconnect")) { model.connectSelected() }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        Button(String(localized: "Details")) { showingConnectionLog = true }
+                            .font(.caption)
+                    }
                     Text(String(localized: "The lists below are the last known state and can't be opened until the connection is back."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -752,5 +767,45 @@ extension View {
         return self
             .disabled(stale)
             .opacity(stale ? 0.45 : 1)
+    }
+}
+
+/// What the last connection attempt did and how long each step took.
+private struct ConnectionDetailsView: View {
+    let model: MobileAppModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        // Reading the state subscribes this sheet to the session's updates.
+        let state = model.selectedConnectionState
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(Self.summary(state))
+                        .font(.headline)
+                    Text(model.selectedSession?.log.text ?? "")
+                        .font(.system(.footnote, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding()
+            }
+            .navigationTitle(String(localized: "Connection"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Done")) { dismiss() }
+                }
+            }
+        }
+    }
+
+    private static func summary(_ state: MobileConnectionState) -> String {
+        switch state {
+        case .idle: return String(localized: "Not connected")
+        case .connecting: return String(localized: "Connecting…")
+        case .connected(let version): return String(localized: "Connected (herdr \(version))")
+        case .failed(let reason): return reason
+        }
     }
 }
