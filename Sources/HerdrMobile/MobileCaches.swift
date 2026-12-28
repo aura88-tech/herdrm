@@ -58,7 +58,9 @@ struct CachedSnapshot: Codable, Sendable {
     let savedAt: Date
     let snapshot: SessionSnapshot
     /// Last transcript write per pane (unix seconds); absent in older caches.
-    var lastWrites: [String: Double]? = nil
+    /// When each agent last really did something (from its transcript's own
+    /// timestamps). A new name: older caches held file modification times.
+    var lastActivity: [String: Double]? = nil
 
     static func name(for deviceID: UUID) -> String {
         MobileCache.fileName("snapshot", deviceID.uuidString)

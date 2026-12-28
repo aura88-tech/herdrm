@@ -78,7 +78,7 @@ final class MobileDeviceSession {
             snapshot = cached.snapshot
             snapshotSavedAt = cached.savedAt
             snapshotIsCached = true
-            agentLastWrite = (cached.lastWrites ?? [:]).mapValues { Date(timeIntervalSince1970: $0) }
+            agentLastWrite = (cached.lastActivity ?? [:]).mapValues { Date(timeIntervalSince1970: $0) }
         }
     }
 
@@ -393,7 +393,7 @@ final class MobileDeviceSession {
         lastActivityScan = Date()
         Task { @MainActor [weak self] in
             defer { self?.activityScanRunning = false }
-            guard let output = try? await runner.runCommand(MobileActivityScan.command, timeout: .seconds(20)),
+            guard let output = try? await runner.runCommand(MobileActivityScan.command(for: agents), timeout: .seconds(20)),
                   let self else { return }
             let found = MobileActivityScan.lastWrites(output: output.stdout, agents: agents)
             if found != self.agentLastWrite {
@@ -410,7 +410,7 @@ final class MobileDeviceSession {
         MobileCache.write(
             CachedSnapshot(
                 savedAt: Date(), snapshot: snapshot,
-                lastWrites: agentLastWrite.mapValues(\.timeIntervalSince1970)
+                lastActivity: agentLastWrite.mapValues(\.timeIntervalSince1970)
             ),
             name: CachedSnapshot.name(for: device.id), prefix: "snapshot", keepNewest: 20
         )
