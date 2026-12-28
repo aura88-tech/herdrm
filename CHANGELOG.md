@@ -7,6 +7,24 @@ the Sparkle update description — a release without a section here fails CI.
 
 ## [Unreleased]
 
+### iPhone
+
+- **iPhone: chat and terminal open on servers reached over a slow or relayed link.** Opening a conversation pulled up to 3 MB of the transcript at once; over a Tailscale relay that took about 19 s, past the 20 s limit, so the chat failed with `timedOut` and the terminal on the same connection with `connectionInvalidated`. The chat now reads 256 KB at a time (the end of the conversation first).
+
+- **iPhone: the keyboard closes when you tap the conversation.** Tapping the chat field raised the keyboard, and it stayed up until you selected text. A tap on the transcript now dismisses it.
+
+- **iPhone: send a PDF to an agent from the chat.** The composer has a **+** button with *Document*; pick a PDF and it uploads to the agent's device (into the same private `~/.cache/herdrm/attachments` the Mac app uses, up to 50 MB), shows as a chip you can remove, and its path goes into the prompt with your message. If sending fails the file stays attached. Photos and Camera come later.
+
+- **iPhone: quick filter for servers and spaces.** A search bar on the main screen narrows the spaces to those with an agent matching what you type, or whose own name matches (then all its agents stay). Matching is by word, like ⌘K on the Mac. With one space left the list shows its agents instead, and tapping one opens it. The filter stays inside an opened space, hides terminals while active, and clears when you switch server.
+
+- **iPhone: lists are dimmed and not tappable while the server is unreachable.** After a failed connection the spaces, agents and terminals keep their last snapshot but are greyed out and cannot be opened, with a note saying so, instead of looking live.
+
+- **iPhone: turn off Face ID for a key.** *Turn off Face ID* (swipe or long-press a key under Keys, or in the server form under the key picker) asks once and stores the key again without the requirement. If the key can't be unlocked at all, the same place offers to remove it so you can import it again.
+
+- **iPhone: a key that Face ID could not unlock says why.** The unlock is now asked for explicitly, with the reason named: cancelled, not accepted, locked out, no passcode set, or Face ID not allowed for Herdrm (Settings › Apps › Herdrm › Face ID; the app now declares `NSFaceIDUsageDescription`). A failure while connecting is reported against the key instead of the vague "server accepted none of your keys", and a failed attempt no longer poisons the next one.
+
+- **iPhone: edit a server.** Swipe a server in the list (or long-press) → *Edit*: change the name, host, port, login, key or password, or a tailcat token; an empty password or token keeps the saved one. A Mac paired by QR code can only be renamed. A new host or port forgets the old trusted host key, and a changed connection reconnects. *Remove* now asks first.
+
 ## [0.7.4] - 2026-11-13
 
 ### Added
