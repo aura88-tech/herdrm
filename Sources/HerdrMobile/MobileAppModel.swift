@@ -551,6 +551,8 @@ final class MobileAppModel {
     /// When each agent last had activity (a status or revision change, or the
     /// user opened it). herdr reports no such time, so it is stamped here.
     private(set) var activity = AgentActivity.load()
+    /// The recent-activity row order last shown; kept while an agent is open.
+    @ObservationIgnored private var frozenActivityOrder: [String] = []
     var showAddDevice = false
     /// A herdr pairing link the system opened Herdrm with (the iPhone Camera
     /// scanned the Mac's code); Add Device pairs with it right away.
@@ -973,13 +975,21 @@ final class MobileAppModel {
     var agentsByActivity: [AgentInfo] {
         _ = revision
         guard let snapshot = selectedSession?.snapshot else { return [] }
+        // While an agent is open, keep the rows where they were: a working agent
+        // changes all the time and would otherwise jump around under a push.
+        if selectedAgentPaneID != nil, !frozenActivityOrder.isEmpty {
+            let position = Dictionary(uniqueKeysWithValues: frozenActivityOrder.enumerated().map { ($1, $0) })
+            return snapshot.agents.sorted {
+                (position[$0.paneID] ?? Int.max, $0.paneID) < (position[$1.paneID] ?? Int.max, $1.paneID)
+            }
+        }
         let base = snapshot.agents.sorted {
             if $0.status.sortBucket != $1.status.sortBucket {
                 return $0.status.sortBucket < $1.status.sortBucket
             }
             return $0.paneID < $1.paneID
         }
-        return base.enumerated()
+        let ordered = base.enumerated()
             .sorted { lhs, rhs in
                 let d0 = lastActive(of: lhs.element) ?? .distantPast
                 let d1 = lastActive(of: rhs.element) ?? .distantPast
@@ -987,6 +997,8 @@ final class MobileAppModel {
                 return lhs.offset < rhs.offset
             }
             .map(\.element)
+        frozenActivityOrder = ordered.map(\.paneID)
+        return ordered
     }
 
     /// The later of: when its transcript was last written on the device, and
