@@ -71,6 +71,8 @@ final class MobileAgentChatModel: ObservableObject {
     @Published var notice: String?
     /// Prompts sent from the composer that the transcript has not shown yet.
     @Published private(set) var outgoing: [String] = []
+    /// How many user messages the transcript had when each pending one was sent.
+    private var outgoingSince: [String: Int] = [:]
     @Published private(set) var status: AgentStatus
     /// The file attached to the next message, once it is on the device.
     @Published private(set) var attachment: ChatAttachment?
@@ -256,21 +258,37 @@ final class MobileAgentChatModel: ObservableObject {
 
     private func reconcileOutgoing() {
         guard !outgoing.isEmpty else { return }
-        let recent = items.suffix(20).compactMap { item -> String? in
+        let userTexts = items.compactMap { item -> String? in
             if case .user(let text, _) = item.content { return text }
             return nil
         }
-        // The transcript may store a multi-line paste with different
-        // whitespace, so compare normalized text and allow a prefix match.
-        let seen = recent.map(Self.normalized)
+        let seen = userTexts.suffix(20).map(Self.normalized).filter { !$0.isEmpty }
         outgoing.removeAll { sent in
             let key = Self.normalized(sent)
-            return seen.contains { $0 == key || (key.count > 40 && $0.hasPrefix(String(key.prefix(120)))) }
+            // Same text once the quirks are ignored, or, whatever the text, a
+            // newer user message has landed in the transcript since it was sent.
+            if seen.contains(where: { Self.sameMessage($0, key) }) { return true }
+            if let base = outgoingSince[sent], userTexts.count > base { return true }
+            return false
         }
+        outgoingSince = outgoingSince.filter { outgoing.contains($0.key) }
     }
 
+    /// The transcript can store a prompt differently from what was sent:
+    /// whitespace changes, an attached image becomes "[Image #N]" with the file
+    /// path dropped. Compare what is left once those are removed.
     private static func normalized(_ text: String) -> String {
-        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var t = text
+        t = t.replacingOccurrences(of: #"\[Image #\d+\]"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"'/[^']*'"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"(?<!\S)/\S+\.[A-Za-z0-9]{2,5}(?!\S)"#, with: " ", options: .regularExpression)
+        return t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private static func sameMessage(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        let (short, long) = a.count <= b.count ? (a, b) : (b, a)
+        return short.count >= 20 && long.hasPrefix(short)
     }
 
     // MARK: - Pending choice
@@ -547,6 +565,10 @@ final class MobileAgentChatModel: ObservableObject {
         )
         guard !full.isEmpty else { return }
         attachment = nil
+        outgoingSince[full] = items.reduce(0) { count, item in
+            if case .user = item.content { return count + 1 }
+            return count
+        }
         outgoing.append(full)
         Task {
             do {
@@ -557,6 +579,7 @@ final class MobileAgentChatModel: ObservableObject {
                 pollSoon()
             } catch {
                 outgoing.removeAll { $0 == full }
+                outgoingSince[full] = nil
                 if attachment == nil { attachment = sentAttachment }
                 notice = (error as? LocalizedError)?.errorDescription
                     ?? String(localized: "Couldn't send the message.")
