@@ -250,8 +250,17 @@ private struct SidebarListView: View {
                         .foregroundStyle(.secondary)
                 }
                 .listRowSeparator(.hidden)
-            case .connected:
-                EmptyView()
+            case .connected(let version):
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Text(String(localized: "Connected · herdr \(version)"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button(String(localized: "Details")) { showingConnectionLog = true }
+                        .font(.caption)
+                }
+                .listRowSeparator(.hidden)
             }
         }
     }
