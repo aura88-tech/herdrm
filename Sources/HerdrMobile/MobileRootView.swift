@@ -64,7 +64,8 @@ struct MobileRootView: View {
                 title: agent.title(tabLabel: model.tabLabel(for: agent)),
                 terminalAvailable: model.selectedDevice?.isTailcat != true,
                 connection: model.selectedConnectionState,
-                reconnect: { model.connectSelected() }
+                reconnect: { model.connectSelected() },
+                cacheKey: "\(session.device.id.uuidString)-\(agent.paneID)"
             )
             .id(agent.paneID)
         } else if let device = model.selectedDevice, device.isTailcat,
@@ -140,6 +141,19 @@ private struct SidebarListView: View {
         )
         .navigationTitle("Herdrm")
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker(String(localized: "Order"), selection: $model.listOrder) {
+                        Label(String(localized: "By space"), systemImage: "folder")
+                            .tag(MobileAppModel.ListOrder.bySpace)
+                        Label(String(localized: "By recent activity"), systemImage: "clock")
+                            .tag(MobileAppModel.ListOrder.byActivity)
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+                .accessibilityLabel(String(localized: "Sort order"))
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     showKeys = true
@@ -229,6 +243,9 @@ private struct SidebarListView: View {
                         Text(model.selectedSession?.phase?.title ?? String(localized: "Connecting…"))
                             .foregroundStyle(.secondary)
                     }
+                    if let note = model.selectedSession?.savedListNote {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
                     Button(String(localized: "Details")) { showingConnectionLog = true }
                         .font(.caption)
                 }
@@ -245,7 +262,8 @@ private struct SidebarListView: View {
                         Button(String(localized: "Details")) { showingConnectionLog = true }
                             .font(.caption)
                     }
-                    Text(String(localized: "The lists below are the last known state and can't be opened until the connection is back."))
+                    Text(model.selectedSession?.savedListNote
+                         ?? String(localized: "The lists below are the last known state. An agent you open waits for the connection."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -290,6 +308,21 @@ private struct SidebarListView: View {
                                  selected: spaceRoute == .space(space.workspaceID))
                     }
                 }
+            } else if model.listOrder == .byActivity {
+                if model.agentsByActivity.isEmpty {
+                    Text(String(localized: "No agents"))
+                        .foregroundStyle(.secondary)
+                        .font(.callout)
+                }
+                ForEach(model.agentsByActivity) { agent in
+                    NavigationLink(value: SpaceRoute.agent(space: agent.workspaceID, pane: agent.paneID)) {
+                        AgentRow(
+                            agent: agent,
+                            title: agent.title(tabLabel: model.tabLabel(for: agent)),
+                            spaceName: model.spaceName(for: agent.workspaceID)
+                        )
+                    }
+                }
             } else {
                 NavigationLink(value: SpaceRoute.all) {
                     SpaceRow(
@@ -316,6 +349,7 @@ private struct SidebarListView: View {
 
     private func spacesTitle(_ filter: SpaceAgentFilter.Result) -> String {
         if let only = filter.onlySpace { return String(localized: "Agents in \(only.label)") }
+        if model.listOrder == .byActivity, !filter.isFiltering { return String(localized: "Recent agents") }
         return String(localized: "Spaces")
     }
 }
@@ -772,10 +806,10 @@ extension View {
     /// screen doesn't empty out, but they are dimmed and can't be opened: the
     /// agents behind them can't be reached.
     func staleWhileDisconnected(_ state: MobileConnectionState) -> some View {
+        // Dimmed, but still tappable: an agent opened now waits for the
+        // connection (its screen shows a banner) instead of being locked out.
         let stale: Bool = { if case .failed = state { return true } else { return false } }()
-        return self
-            .disabled(stale)
-            .opacity(stale ? 0.45 : 1)
+        return self.opacity(stale ? 0.55 : 1)
     }
 }
 

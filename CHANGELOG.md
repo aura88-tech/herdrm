@@ -9,6 +9,10 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### iPhone
 
+- **iPhone: sort agents by recent activity.** A button in the top bar switches the main screen between *By space* (as before) and *By recent activity*: one list of every agent on the server, the one with the latest activity first, whatever its space. Activity is a status or revision change in the agent, or you opening it. The choice is remembered.
+
+- **iPhone: the list and the chat show at once.** The last server list and each chat's recent history are kept on the phone, so after a pause or a relaunch they are on screen right away (marked *Showing the list saved … ago*) while the connection comes back; fresh data replaces them. The list stays tappable while the connection is down: an agent you open waits for it.
+
 - **iPhone: a chat or terminal stays open across a reconnect.** Coming back to the app after a long pause used to blank the screen, drop the draft and show raw errors such as `connectionInvalidated`. Screens now talk to the server through the device's session, which reconnects on its own (it pings every 20 s to notice a dead link, retries the connection up to three times, and keeps trying after a drop), retries the request that failed, and lets the screen stay put with a *Reconnecting…* strip. A terminal that ended while the link was down attaches again when it returns. SSH errors now say what happened (for a Tailscale host: make sure Tailscale is on). The server list shows which step a connection is on (reaching the server, checking the key, signing in, finding herdr, loading the list), and **Details** shows how long each step took.
 
 - **iPhone: send a photo to an agent from the chat.** The **+** menu in the composer now has *Photo Library* next to *Document*; pick an image and it goes to the agent's device the same way as a PDF. PNG, JPEG and GIF are sent as they are; HEIC (the iPhone default) is converted to JPEG, since agents cannot read HEIC. The same 50 MB ceiling applies.

@@ -97,8 +97,16 @@ final class MobileAgentChatModel: ObservableObject {
     /// How long an answer may go unacknowledged before the card comes back.
     static let answerTimeout: TimeInterval = 8
 
-    init(transport: MobileTransport, agent: AgentInfo) {
+    /// Names this chat's on-disk transcript cache (device + pane); nil = none.
+    private let cacheKey: String?
+    private var tailBytes = Data()
+    private var tailStart = 0
+    private var lastCacheWrite = Date.distantPast
+    private static let cachedTailBytes = 256 * 1024
+
+    init(transport: MobileTransport, agent: AgentInfo, cacheKey: String? = nil) {
         self.transport = transport
+        self.cacheKey = cacheKey
         paneID = agent.paneID
         kind = AgentChatKind(agentKind: agent.agentKindRaw)
         sessionID = kind?.sessionID(from: agent.agentSession)
@@ -109,7 +117,48 @@ final class MobileAgentChatModel: ObservableObject {
             availability = .noShell
         } else if sessionID == nil {
             availability = .noSession
+        } else {
+            restoreFromCache()
         }
+    }
+
+    /// Fills the chat from the last transcript tail read on this phone, so it
+    /// opens with its history; polling then continues from where that ended.
+    private func restoreFromCache() {
+        guard let cacheKey, let kind, let sessionID,
+              let cached = MobileCache.read(CachedTranscript.self, name: CachedTranscript.name(for: cacheKey)),
+              cached.sessionID == sessionID, !cached.body.isEmpty
+        else { return }
+        var restored = Self.makeParser(kind, startsMidFile: cached.start > 0)
+        guard restored.ingest(cached.body) || !restored.items.isEmpty else { return }
+        parser = restored
+        items = restored.items
+        path = cached.path
+        offset = cached.start + cached.body.count
+        tailBytes = cached.body
+        tailStart = cached.start
+        availability = .ready
+    }
+
+    /// Keeps the last 256 KB read and writes it out (at most every 3 s).
+    private func remember(_ chunk: AgentChatRemoteSource.Chunk, continuing: Bool) {
+        guard let cacheKey, let sessionID else { return }
+        if continuing {
+            tailBytes.append(chunk.body)
+        } else {
+            tailBytes = chunk.body
+            tailStart = chunk.start
+        }
+        if tailBytes.count > Self.cachedTailBytes {
+            tailBytes = tailBytes.suffix(Self.cachedTailBytes)
+            tailStart = chunk.end - tailBytes.count
+        }
+        guard Date().timeIntervalSince(lastCacheWrite) > 3 else { return }
+        lastCacheWrite = Date()
+        MobileCache.write(
+            CachedTranscript(sessionID: sessionID, path: chunk.path, start: tailStart, body: tailBytes),
+            name: CachedTranscript.name(for: cacheKey), prefix: "chat", keepNewest: 40
+        )
     }
 
     var pendingToolCall: AgentChatToolCall? { parser?.pendingToolCall }
@@ -182,9 +231,11 @@ final class MobileAgentChatModel: ObservableObject {
                 if items.isEmpty { availability = .failed(String(localized: "The device returned an unreadable transcript.")) }
                 return
             }
-            if first || chunk.start != offset || chunk.path != path {
+            let continuing = !(first || chunk.start != offset || chunk.path != path)
+            if !continuing {
                 parser = Self.makeParser(kind, startsMidFile: chunk.start > 0)
             }
+            remember(chunk, continuing: continuing && !tailBytes.isEmpty)
             path = chunk.path
             offset = chunk.end
             if parser?.ingest(chunk.body) == true, let parsed = parser?.items {

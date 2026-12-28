@@ -22,6 +22,12 @@ final class MobileDeviceSession {
     let device: MobileDevice
     var state: MobileConnectionState = .idle
     var snapshot: SessionSnapshot?
+    /// The snapshot came from disk, not from the server this launch.
+    private(set) var snapshotIsCached = false
+    private(set) var snapshotSavedAt: Date?
+    private var lastSnapshotWrite = Date.distantPast
+    /// Called with every snapshot the server sends.
+    var onSnapshot: ((SessionSnapshot) -> Void)?
     private(set) var transport: MobileTransport?
     private var eventTask: Task<Void, Never>?
     private var refreshDebounceTask: Task<Void, Never>?
@@ -62,6 +68,18 @@ final class MobileDeviceSession {
 
     init(device: MobileDevice) {
         self.device = device
+        if let cached = MobileCache.read(CachedSnapshot.self, name: CachedSnapshot.name(for: device.id)) {
+            snapshot = cached.snapshot
+            snapshotSavedAt = cached.savedAt
+            snapshotIsCached = true
+        }
+    }
+
+    /// "Saved 5 minutes ago" while the list on screen is the cached one.
+    var savedListNote: String? {
+        guard snapshotIsCached, let snapshotSavedAt else { return nil }
+        let when = RelativeDateTimeFormatter().localizedString(for: snapshotSavedAt, relativeTo: Date())
+        return String(localized: "Showing the list saved \(when).")
     }
 
     /// Connects, or waits for the attempt already running. Safe to call from
@@ -319,6 +337,10 @@ final class MobileDeviceSession {
                 return true
             }
             snapshot = fetched
+            snapshotIsCached = false
+            snapshotSavedAt = Date()
+            persistSnapshot(fetched)
+            onSnapshot?(fetched)
             onChange?()
             return true
         } catch {
@@ -326,6 +348,16 @@ final class MobileDeviceSession {
             // failure handling decides when the connection is actually gone.
             return false
         }
+    }
+
+    /// At most one write every 5 s: events can refresh the snapshot often.
+    private func persistSnapshot(_ snapshot: SessionSnapshot) {
+        guard Date().timeIntervalSince(lastSnapshotWrite) > 5 else { return }
+        lastSnapshotWrite = Date()
+        MobileCache.write(
+            CachedSnapshot(savedAt: Date(), snapshot: snapshot),
+            name: CachedSnapshot.name(for: device.id), prefix: "snapshot", keepNewest: 20
+        )
     }
 
     private func startEventPump() {
@@ -442,7 +474,27 @@ final class MobileAppModel {
     var selectedSpaceID: String?
     /// The quick filter on the server's spaces and agents.
     var filterText = ""
-    var selectedAgentPaneID: String?
+    /// Opening an agent counts as activity for the "by activity" order.
+    var selectedAgentPaneID: String? {
+        didSet {
+            guard let paneID = selectedAgentPaneID, let deviceID = selectedDeviceID else { return }
+            activity.touch(AgentActivity.key(deviceID: deviceID, paneID: paneID), at: Date())
+            activity.save()
+        }
+    }
+    /// How the main screen lists agents; remembered between launches.
+    enum ListOrder: String, CaseIterable {
+        case bySpace
+        case byActivity
+    }
+    var listOrder: ListOrder = ListOrder(
+        rawValue: UserDefaults.standard.string(forKey: "mobile.listOrder") ?? ""
+    ) ?? .bySpace {
+        didSet { UserDefaults.standard.set(listOrder.rawValue, forKey: "mobile.listOrder") }
+    }
+    /// When each agent last had activity (a status or revision change, or the
+    /// user opened it). herdr reports no such time, so it is stamped here.
+    private(set) var activity = AgentActivity.load()
     var showAddDevice = false
     /// A herdr pairing link the system opened Herdrm with (the iPhone Camera
     /// scanned the Mac's code); Add Device pairs with it right away.
@@ -473,6 +525,15 @@ final class MobileAppModel {
         guard let device = devices.first(where: { $0.id == deviceID }) else { return nil }
         let session = MobileDeviceSession(device: device)
         session.onChange = { [weak self] in self?.revision += 1 }
+        session.onSnapshot = { [weak self] snapshot in
+            guard let self else { return }
+            let panes = snapshot.agents.map {
+                AgentActivity.PaneState(paneID: $0.paneID, status: $0.status, revision: $0.revision)
+            }
+            if self.activity.observe(deviceID: deviceID, panes: panes, now: Date()) {
+                self.activity.save()
+            }
+        }
         sessions[deviceID] = session
         return session
     }
@@ -848,6 +909,21 @@ final class MobileAppModel {
             }
             return $0.paneID < $1.paneID
         }
+    }
+
+    /// Every agent on the selected server, the most recently active first,
+    /// across all spaces. Agents with no recorded activity follow in the usual
+    /// waiting-on-you-first order.
+    var agentsByActivity: [AgentInfo] {
+        _ = revision
+        guard let snapshot = selectedSession?.snapshot, let deviceID = selectedDeviceID else { return [] }
+        let base = snapshot.agents.sorted {
+            if $0.status.sortBucket != $1.status.sortBucket {
+                return $0.status.sortBucket < $1.status.sortBucket
+            }
+            return $0.paneID < $1.paneID
+        }
+        return activity.ordered(base) { AgentActivity.key(deviceID: deviceID, paneID: $0.paneID) }
     }
 
     func tabLabel(for agent: AgentInfo) -> String? {

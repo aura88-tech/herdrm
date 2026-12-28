@@ -27,14 +27,14 @@ struct MobileAgentDetailView: View {
 
     init(transport: MobileTransport, agent: AgentInfo, title: String, terminalAvailable: Bool,
          connection: MobileConnectionState = .idle, reconnect: @escaping () -> Void = {},
-         chat: MobileAgentChatModel? = nil) {
+         cacheKey: String? = nil, chat: MobileAgentChatModel? = nil) {
         self.transport = transport
         self.connection = connection
         self.reconnect = reconnect
         self.agent = agent
         self.title = title
         self.terminalAvailable = terminalAvailable
-        _chat = StateObject(wrappedValue: chat ?? MobileAgentChatModel(transport: transport, agent: agent))
+        _chat = StateObject(wrappedValue: chat ?? MobileAgentChatModel(transport: transport, agent: agent, cacheKey: cacheKey))
     }
 
     var body: some View {
