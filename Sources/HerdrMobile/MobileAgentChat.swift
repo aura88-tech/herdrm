@@ -260,7 +260,17 @@ final class MobileAgentChatModel: ObservableObject {
             if case .user(let text, _) = item.content { return text }
             return nil
         }
-        outgoing.removeAll { sent in recent.contains(sent) }
+        // The transcript may store a multi-line paste with different
+        // whitespace, so compare normalized text and allow a prefix match.
+        let seen = recent.map(Self.normalized)
+        outgoing.removeAll { sent in
+            let key = Self.normalized(sent)
+            return seen.contains { $0 == key || (key.count > 40 && $0.hasPrefix(String(key.prefix(120)))) }
+        }
+    }
+
+    private static func normalized(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     // MARK: - Pending choice

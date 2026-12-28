@@ -134,6 +134,14 @@ private struct SidebarListView: View {
             }
         }
         .listStyle(.sidebar)
+        .refreshable {
+            // Pull down to fetch the list again; also reconnects if it has dropped.
+            if case .connected = model.selectedConnectionState {
+                await model.selectedSession?.refresh()
+            } else {
+                await model.selectedSession?.connect()
+            }
+        }
         .searchable(
             text: $model.filterText,
             placement: .navigationBarDrawer(displayMode: .always),
