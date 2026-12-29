@@ -465,83 +465,13 @@ private struct BubbleShape: Shape {
     }
 }
 
-/// Markdown-ish rendering: fenced code blocks, headings, list items, and inline
-/// markdown (bold, italics, code, links) through AttributedString.
+/// An agent's message: paragraphs, headings, code, lists, quotes and tables
+/// (see `MarkdownBlocksView`), with inline markdown inside them.
 private struct AssistantText: View {
     let text: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(MarkdownBlock.parse(text).enumerated()), id: \.offset) { _, block in
-                switch block {
-                case .code(let code):
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(code)
-                            .font(.system(.footnote, design: .monospaced))
-                            .textSelection(.enabled)
-                            .padding(10)
-                    }
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
-                case .heading(let line):
-                    Text(MarkdownBlock.inline(line)).font(.headline)
-                case .paragraph(let line):
-                    Text(MarkdownBlock.inline(line))
-                        .font(.body)
-                        .textSelection(.enabled)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-enum MarkdownBlock: Equatable {
-    case paragraph(String)
-    case heading(String)
-    case code(String)
-
-    static func parse(_ text: String) -> [MarkdownBlock] {
-        var blocks: [MarkdownBlock] = []
-        var paragraph: [String] = []
-        var code: [String]?
-        func flush() {
-            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))) }
-            paragraph = []
-        }
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = String(raw)
-            if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
-                if let lines = code {
-                    blocks.append(.code(lines.joined(separator: "\n")))
-                    code = nil
-                } else {
-                    flush()
-                    code = []
-                }
-                continue
-            }
-            if code != nil { code?.append(line); continue }
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty { flush(); continue }
-            if trimmed.hasPrefix("#") {
-                flush()
-                blocks.append(.heading(String(trimmed.drop(while: { $0 == "#" })).trimmingCharacters(in: .whitespaces)))
-                continue
-            }
-            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                paragraph.append("•  " + trimmed.dropFirst(2))
-                continue
-            }
-            paragraph.append(line)
-        }
-        if let lines = code { blocks.append(.code(lines.joined(separator: "\n"))) }
-        flush()
-        return blocks
-    }
-
-    static func inline(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+        MarkdownBlocksView(blocks: MarkdownBlock.parse(text))
     }
 }
 
