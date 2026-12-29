@@ -3,7 +3,7 @@
 #   1. start the Codemagic workflow on a branch (default: current branch)
 #   2. wait for it to finish
 #   3. download the .ipa artifact
-#   4. upload it to Diawi and print the install link
+#   4. upload it to Diawi and print the install link and the version the app shows
 #
 # Tokens: $CODEMAGIC_TOKEN / $DIAWI_TOKEN, or the files
 # ~/.config/codemagic.token and ~/.config/diawi.token (never printed).
@@ -61,6 +61,14 @@ a=[x['url'] for x in d['build'].get('artefacts',[]) if x['name'].endswith('.ipa'
 print(a[0] if a else '')")
 [ -n "$URL" ] || { echo "build finished but has no .ipa artifact" >&2; exit 1; }
 
+# What the app will show on its main screen, so the build on the phone can be told apart.
+INDEX=$(echo "$R" | json "print(d['build'].get('index','?'))")
+COMMIT=$(echo "$R" | json "
+c=d['build'].get('commit')
+print((c.get('hash','') if isinstance(c,dict) else str(c or ''))[:7] or '?')")
+VERSION=$(grep -h 'MARKETING_VERSION' project.yml | tail -1 | grep -o '[0-9][0-9.]*' | head -1)
+VERSION="${VERSION:-?}"
+
 mkdir -p "$OUT_DIR"
 IPA="$OUT_DIR/Herdrm-$BUILD.ipa"
 echo "==> downloading $IPA"
@@ -75,7 +83,7 @@ for _ in $(seq 1 60); do
   case "$CODE" in
     2000) LINK=$(echo "$S" | json "print(d['link'])")
           echo; echo "Install (open in Safari on the iPhone): $LINK"
-          echo "QR: https://www.diawi.com/qrcode/link/${LINK##*/}"
+          echo "Shown in the app as: Herdrm $VERSION (build $INDEX), commit $COMMIT"
           exit 0 ;;
     2001) sleep 4 ;;
     *) echo "Diawi error: $S" >&2; exit 1 ;;
