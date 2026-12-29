@@ -37,6 +37,8 @@ the Sparkle update description — a release without a section here fails CI.
 
 ### Fixed
 
+- **⌃Tab puts the keyboard in the terminal.** After switching with ⌃Tab you can type right away, also when you came from a standalone terminal or Files, or the pane did not change.
+
 - **iPhone: a key that Face ID could not unlock says why.** The unlock is now asked for explicitly, with the reason named: cancelled, not accepted, locked out, no passcode set, or Face ID not allowed for Herdrm (Settings › Apps › Herdrm › Face ID; the app now declares `NSFaceIDUsageDescription`). A failure while connecting is reported against the key instead of the vague "server accepted none of your keys", and a failed attempt no longer poisons the next one.
 
 - **iPhone: the keyboard closes when you tap the conversation.** Tapping the chat field raised the keyboard, and it stayed up until you selected text. A tap on the transcript now dismisses it.

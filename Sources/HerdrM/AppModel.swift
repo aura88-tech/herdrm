@@ -1775,6 +1775,9 @@ final class AppModel: ObservableObject {
         // The list was fixed when it opened; the pane may have closed since.
         guard attachedEntry(for: ref) != nil else { return }
         reveal(ref)
+        // Selection only hands the keyboard over when the pane changes. Coming from a
+        // shell, the file manager or the same pane, nothing does, so ask explicitly.
+        if let entry = selectedAttachedEntry { AttachViewRegistry.focus(entry.id) }
     }
 
     func choosePaneSwitch(_ ref: PaneRef) {
