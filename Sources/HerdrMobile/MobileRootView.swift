@@ -151,6 +151,13 @@ private struct SidebarListView: View {
                 connectionSection
                 spacesSection
             }
+            Section {} footer: {
+                Text(Self.versionLine)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity)
+                    .textSelection(.enabled)
+            }
         }
         .listStyle(.sidebar)
         .refreshable {
@@ -218,6 +225,14 @@ private struct SidebarListView: View {
         .refreshable {
             await model.selectedSession?.refresh()
         }
+    }
+
+    /// The installed build, e.g. "Herdrm 0.1.0 (build 17)".
+    private static var versionLine: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "Herdrm \(version) (build \(build))"
     }
 
     private var serversSection: some View {
