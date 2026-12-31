@@ -76,6 +76,22 @@ final class MobileAgentChatModel: ObservableObject {
     @Published private(set) var status: AgentStatus
     /// The file attached to the next message, once it is on the device.
     @Published private(set) var attachment: ChatAttachment?
+    /// Showing the cached chat while the newer part is still being read.
+    @Published private(set) var isCatchingUp = false
+
+    enum ScrollEdge { case top, bottom }
+    struct ScrollRequest: Equatable { let edge: ScrollEdge; let serial: Int }
+    /// Set by tapping the session's name: top first, then the end, alternating.
+    @Published private(set) var scrollRequest: ScrollRequest?
+
+    func toggleScrollEdge() {
+        let next: ScrollEdge = scrollRequest?.edge == .top ? .bottom : .top
+        scrollRequest = ScrollRequest(edge: next, serial: (scrollRequest?.serial ?? 0) + 1)
+    }
+
+    /// Further behind the file's end than this, the cached chat is dropped for a fresh tail
+    /// instead of being read forward 256 KB at a time (a 90 MB session took over a minute).
+    static let catchUpLimit = 1024 * 1024
 
     let kind: AgentChatKind?
     let paneID: String
@@ -146,6 +162,7 @@ final class MobileAgentChatModel: ObservableObject {
         tailStart = cached.start
         noteContinuation(in: cached.body)
         availability = .ready
+        isCatchingUp = true
     }
 
     /// Keeps the last 256 KB read and writes it out (at most every 3 s).
@@ -211,6 +228,8 @@ final class MobileAgentChatModel: ObservableObject {
     // MARK: - Transcript
 
     private func pollTranscript() async {
+        var moreToRead = false
+        defer { if !moreToRead { isCatchingUp = false } }
         guard let kind, sessionID != nil, let runner = transport as? MobileCommandRunning else { return }
         if let missingUntil, missingUntil > Date() { return }
         for _ in 0..<8 {
@@ -241,6 +260,14 @@ final class MobileAgentChatModel: ObservableObject {
                 return
             }
             let continuing = !(first || chunk.start != offset || chunk.path != path)
+            if continuing, chunk.size - chunk.end > Self.catchUpLimit {
+                // Far behind: skip to the file's tail rather than reading it all forward.
+                parser = nil
+                offset = nil
+                tailBytes = Data()
+                tailStart = 0
+                continue
+            }
             if !continuing {
                 parser = Self.makeParser(kind, startsMidFile: chunk.start > 0)
             }
@@ -256,6 +283,7 @@ final class MobileAgentChatModel: ObservableObject {
             if !chunk.hasMore, followContinuation() { continue }
             guard chunk.hasMore, !chunk.body.isEmpty else { return }
         }
+        moreToRead = true
     }
 
     /// Remembers where a Claude transcript says it was carried on (`continued-in`).

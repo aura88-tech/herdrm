@@ -75,12 +75,19 @@ struct MobileAgentDetailView: View {
             // The picker takes the title's place, so the session's name sits with the
             // controls instead of costing a row.
             ToolbarItem(placement: .topBarTrailing) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(maxWidth: 110)
-                    .accessibilityLabel(title)
+                // Tap: the chat's top, tap again: its end.
+                Button {
+                    if mode == .chat { chat.toggleScrollEdge() }
+                } label: {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: 110)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+                .accessibilityHint(String(localized: "Scrolls the chat to the top, then to the end"))
             }
         }
         .onChange(of: agent.status) { _, status in chat.update(status: status) }
@@ -157,8 +164,34 @@ struct MobileChatView: View {
     }
 
     private var transcript: some View {
+        ScrollViewReader { proxy in
+            transcriptScroll
+                .onChange(of: model.scrollRequest) { _, request in
+                    guard let request else { return }
+                    proxy.scrollTo(request.edge == .top ? "chat-top" : "chat-bottom",
+                                   anchor: request.edge == .top ? .top : .bottom)
+                }
+        }
+        .overlay(alignment: .top) {
+            if model.isCatchingUp {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(String(localized: "Updating…")).font(.caption)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.top, 8)
+                .transition(.opacity)
+            }
+        }
+        .animation(.default, value: model.isCatchingUp)
+    }
+
+    private var transcriptScroll: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
+                Color.clear.frame(height: 0).id("chat-top")
                 if model.items.isEmpty && model.outgoing.isEmpty {
                     Text(String(localized: "No messages yet. Send the agent a prompt below."))
                         .font(.callout)
@@ -173,6 +206,7 @@ struct MobileChatView: View {
                 ForEach(Array(model.outgoing.enumerated()), id: \.offset) { _, text in
                     UserBubble(text: text, attachments: 0, sending: true)
                 }
+                Color.clear.frame(height: 0).id("chat-bottom")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
