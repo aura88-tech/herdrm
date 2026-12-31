@@ -80,7 +80,10 @@ final class MobileAgentChatModel: ObservableObject {
     let kind: AgentChatKind?
     let paneID: String
     private let transport: MobileTransport
-    private let sessionID: String?
+    /// The transcript being read. herdr keeps naming the session the pane started with,
+    /// but Claude moves on to a new one after compaction (`continued-in`), so this follows it.
+    private var sessionID: String?
+    private var followHops = 0
     private var parser: (any AgentChatTranscriptParsing)?
     private var path: String?
     private var offset: Int?
@@ -205,9 +208,10 @@ final class MobileAgentChatModel: ObservableObject {
     // MARK: - Transcript
 
     private func pollTranscript() async {
-        guard let kind, let sessionID, let runner = transport as? MobileCommandRunning else { return }
+        guard let kind, sessionID != nil, let runner = transport as? MobileCommandRunning else { return }
         if let missingUntil, missingUntil > Date() { return }
         for _ in 0..<8 {
+            guard let sessionID else { return }
             let first = parser == nil
             guard let command = AgentChatRemoteSource.command(
                 agent: kind, sessionID: sessionID, knownPath: path, offset: offset,
@@ -245,8 +249,30 @@ final class MobileAgentChatModel: ObservableObject {
                 reconcileOutgoing()
             }
             availability = .ready
+            if !chunk.hasMore, followContinuation(in: chunk.body) { continue }
             guard chunk.hasMore, !chunk.body.isEmpty else { return }
         }
+    }
+
+    /// A Claude transcript that ends in `continued-in` was carried on in another file:
+    /// switch to it and start the read over. Returns whether it switched.
+    private func followContinuation(in body: Data) -> Bool {
+        guard kind == .claude, followHops < 5 else { return false }
+        let marker = Data("\"continuedInSessionId\":\"".utf8)
+        guard let hit = body.range(of: marker, options: .backwards) else { return false }
+        let rest = body[hit.upperBound...].prefix(36)
+        guard rest.count == 36, let next = String(data: rest, encoding: .utf8),
+              next != sessionID,
+              next.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { return false }
+        followHops += 1
+        sessionID = next
+        parser = nil
+        path = nil
+        offset = nil
+        tailBytes = Data()
+        tailStart = 0
+        items = []
+        return true
     }
 
     private static func makeParser(_ kind: AgentChatKind, startsMidFile: Bool) -> any AgentChatTranscriptParsing {
