@@ -58,7 +58,19 @@ struct MobileAgentDetailView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            ConnectionBanner(state: connection, retry: reconnect)
+            VStack(spacing: 0) {
+                // The segmented picker takes the title's place, so name the session here.
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+                    .accessibilityAddTraits(.isHeader)
+                ConnectionBanner(state: connection, retry: reconnect)
+            }
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
