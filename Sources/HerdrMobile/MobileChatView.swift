@@ -58,19 +58,7 @@ struct MobileAgentDetailView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                // The segmented picker takes the title's place, so name the session here.
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-                    .background(.bar)
-                    .accessibilityAddTraits(.isHeader)
-                ConnectionBanner(state: connection, retry: reconnect)
-            }
+            ConnectionBanner(state: connection, retry: reconnect)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -83,6 +71,16 @@ struct MobileAgentDetailView: View {
                 .pickerStyle(.segmented)
                 .frame(width: 200)
                 .accessibilityLabel(String(localized: "Agent view"))
+            }
+            // The picker takes the title's place, so the session's name sits with the
+            // controls instead of costing a row.
+            ToolbarItem(placement: .topBarTrailing) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: 110)
+                    .accessibilityLabel(title)
             }
         }
         .onChange(of: agent.status) { _, status in chat.update(status: status) }

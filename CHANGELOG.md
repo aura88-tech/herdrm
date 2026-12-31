@@ -8,6 +8,7 @@ the Sparkle update description — a release without a section here fails CI.
 ## [Unreleased]
 
 ### iPhone
+- Over-the-air updates: the main screen offers a newer build published by `scripts/codemagic-deploy.sh` on the herdr host (served over the tailnet), and the chat's session name moved next to the Chat/Terminal switch.
 
 - **iPhone: *By recent activity* is one flat list with no space screen in between.** Opening an agent goes straight from the list to the chat, and going back returns to the list. Each row shows how long ago the agent was last active, the time the order is based on; the filter also lists matching agents flat.
 - **iPhone: chat shows Markdown tables, numbered and nested lists and quotes properly.** A table is drawn as a grid with a header, aligned columns and long cells wrapped; a wide one scrolls sideways, and *Open table* shows it full screen with scrolling both ways, pinch to zoom and selectable text. Numbered and nested lists keep their numbers and indentation, `>` quotes get a side bar, and `---` draws a divider.

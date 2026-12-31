@@ -133,9 +133,23 @@ private struct SidebarListView: View {
     @State private var showingConnectionLog = false
     @State private var editingDevice: MobileDevice?
     @State private var removingDevice: MobileDevice?
+    @State private var updater = MobileUpdateChecker()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         List(selection: $spaceRoute) {
+            if let update = updater.available {
+                Section {
+                    Button {
+                        UIApplication.shared.open(update.installURL)
+                    } label: {
+                        Label(String(localized: "Update to build \(update.build)"),
+                              systemImage: "arrow.down.circle.fill")
+                    }
+                } footer: {
+                    Text(String(localized: "Version \(update.version). iOS asks to install, then the app restarts."))
+                }
+            }
             if model.devices.isEmpty {
                 ContentUnavailableView {
                     Label(String(localized: "No Devices"), systemImage: "desktopcomputer")
@@ -225,6 +239,15 @@ private struct SidebarListView: View {
         .refreshable {
             await model.selectedSession?.refresh()
         }
+        .task { await checkForUpdate() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await checkForUpdate() } }
+        }
+    }
+
+    private func checkForUpdate() async {
+        let hosts = model.devices.filter { $0.kind == .ssh }.map(\.host)
+        await updater.check(hosts: hosts)
     }
 
     /// The installed build, e.g. "Herdrm 0.1.0 (build 17)".

@@ -74,6 +74,32 @@ IPA="$OUT_DIR/Herdrm-$BUILD.ipa"
 echo "==> downloading $IPA"
 cm -L -o "$IPA" "$URL"
 
+# Over-the-air feed: the app on the phone checks latest.json and offers the update.
+# Served by `tailscale serve --https=10050` from OTA_DIR (see the herdrm-ota systemd unit).
+publish_ota() {
+  local dir="${OTA_DIR:-$HOME/herdrm-ota}" port="${OTA_PORT:-10050}" bundle="${OTA_BUNDLE_ID:-com.aura88.herdrm-ios}"
+  local host base
+  host=$(tailscale status --json | json "print(d['Self']['DNSName'].rstrip('.'))") || return 1
+  base="https://$host:$port"
+  mkdir -p "$dir"
+  cp "$IPA" "$dir/Herdrm-$INDEX.ipa"
+  cat > "$dir/manifest.plist.tmp" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>items</key><array><dict>
+<key>assets</key><array><dict><key>kind</key><string>software-package</string><key>url</key><string>$base/Herdrm-$INDEX.ipa</string></dict></array>
+<key>metadata</key><dict><key>bundle-identifier</key><string>$bundle</string><key>bundle-version</key><string>$VERSION</string><key>kind</key><string>software</string><key>title</key><string>Herdrm</string></dict>
+</dict></array></dict></plist>
+PLIST
+  mv "$dir/manifest.plist.tmp" "$dir/manifest.plist"
+  printf '{"build":%s,"version":"%s","commit":"%s","manifest":"%s/manifest.plist"}\n' \
+    "$INDEX" "$VERSION" "$COMMIT" "$base" > "$dir/latest.json.tmp"
+  mv "$dir/latest.json.tmp" "$dir/latest.json"   # last: the app only sees a complete build
+  ls -1t "$dir"/Herdrm-*.ipa | tail -n +4 | xargs -r rm -f
+  echo "==> published build $INDEX for the app's update check ($base/latest.json)"
+}
+publish_ota || echo "warning: could not publish the over-the-air update" >&2
+
 echo "==> uploading to Diawi"
 JOB=$(curl -fsS https://upload.diawi.com/ -F "token=$DW" -F "file=@$IPA" \
   -F "find_by_udid=0" -F "wall_of_apps=0" | json "print(d['job'])")
