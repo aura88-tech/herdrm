@@ -84,6 +84,8 @@ final class MobileAgentChatModel: ObservableObject {
     /// but Claude moves on to a new one after compaction (`continued-in`), so this follows it.
     private var sessionID: String?
     private var followHops = 0
+    /// The newest `continued-in` target seen in anything read (fresh or cached).
+    private var continuedInto: String?
     private var parser: (any AgentChatTranscriptParsing)?
     private var path: String?
     private var offset: Int?
@@ -142,6 +144,7 @@ final class MobileAgentChatModel: ObservableObject {
         offset = cached.start + cached.body.count
         tailBytes = cached.body
         tailStart = cached.start
+        noteContinuation(in: cached.body)
         availability = .ready
     }
 
@@ -249,23 +252,29 @@ final class MobileAgentChatModel: ObservableObject {
                 reconcileOutgoing()
             }
             availability = .ready
-            if !chunk.hasMore, followContinuation(in: chunk.body) { continue }
+            noteContinuation(in: chunk.body)
+            if !chunk.hasMore, followContinuation() { continue }
             guard chunk.hasMore, !chunk.body.isEmpty else { return }
         }
     }
 
-    /// A Claude transcript that ends in `continued-in` was carried on in another file:
-    /// switch to it and start the read over. Returns whether it switched.
-    private func followContinuation(in body: Data) -> Bool {
-        guard kind == .claude, followHops < 5 else { return false }
+    /// Remembers where a Claude transcript says it was carried on (`continued-in`).
+    private func noteContinuation(in body: Data) {
+        guard kind == .claude else { return }
         let marker = Data("\"continuedInSessionId\":\"".utf8)
-        guard let hit = body.range(of: marker, options: .backwards) else { return false }
+        guard let hit = body.range(of: marker, options: .backwards) else { return }
         let rest = body[hit.upperBound...].prefix(36)
         guard rest.count == 36, let next = String(data: rest, encoding: .utf8),
-              next != sessionID,
-              next.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { return false }
+              next.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { return }
+        continuedInto = next
+    }
+
+    /// Switches to the continuation file and starts the read over. Returns whether it switched.
+    private func followContinuation() -> Bool {
+        guard let next = continuedInto, next != sessionID, followHops < 5 else { return false }
         followHops += 1
         sessionID = next
+        continuedInto = nil
         parser = nil
         path = nil
         offset = nil
