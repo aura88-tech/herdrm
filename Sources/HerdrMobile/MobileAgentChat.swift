@@ -74,8 +74,9 @@ final class MobileAgentChatModel: ObservableObject {
     /// How many user messages the transcript had when each pending one was sent.
     private var outgoingSince: [String: Int] = [:]
     @Published private(set) var status: AgentStatus
-    /// The file attached to the next message, once it is on the device.
-    @Published private(set) var attachment: ChatAttachment?
+    /// The files attached to the next message, each on its way to (or already on) the device.
+    @Published private(set) var attachments: [ChatAttachment] = []
+    static let maxAttachments = 10
     /// Showing the cached chat while the newer part is still being read.
     @Published private(set) var isCatchingUp = false
 
@@ -108,7 +109,8 @@ final class MobileAgentChatModel: ObservableObject {
     private var missingUntil: Date?
     private var loop: Task<Void, Never>?
     private var wake = false
-    private var uploadTask: Task<Void, Never>?
+    private var uploadTasks: [UUID: Task<Void, Never>] = [:]
+    private var photoSerial = 0
     /// The agent left `blocked` after the last answer went out.
     private var leftBlockedSinceAnswer = false
 
@@ -536,9 +538,11 @@ final class MobileAgentChatModel: ObservableObject {
     func attach(photo item: PhotosPickerItem) {
         let type = item.supportedContentTypes.first { $0.conforms(to: .image) }
         let stamp = Int(Date().timeIntervalSince1970)
+        photoSerial += 1
+        let serial = photoSerial
         let keepsFormat = type.map { $0.conforms(to: .png) || $0.conforms(to: .jpeg) || $0.conforms(to: .gif) } ?? false
         let ext = keepsFormat ? (type?.preferredFilenameExtension ?? "jpg") : "jpg"
-        upload(name: "photo-\(stamp).\(ext)") {
+        upload(name: "photo-\(stamp)-\(serial).\(ext)") {
             let data = try await Self.loadPhotoData(item)
             let bytes: Data
             if keepsFormat {
@@ -580,32 +584,37 @@ final class MobileAgentChatModel: ObservableObject {
     }
 
     private func upload(name: String, load: @escaping @Sendable () async throws -> Data) {
-        guard let uploader = transport as? MobileAttachmentUploading else { return }
-        uploadTask?.cancel()
+        guard let uploader = transport as? MobileAttachmentUploading,
+              attachments.count < Self.maxAttachments else { return }
         var current = ChatAttachment(name: name, state: .uploading)
-        attachment = current
-        uploadTask = Task { [weak self] in
+        let id = current.id
+        attachments.append(current)
+        uploadTasks[id] = Task { [weak self] in
+            defer { self?.uploadTasks[id] = nil }
             do {
                 let data = try await load()
                 let path = try await uploader.uploadAttachment(data, originalName: name)
-                guard !Task.isCancelled, self?.attachment?.id == current.id else { return }
+                guard !Task.isCancelled else { return }
                 current.state = .ready(path: path)
-                self?.attachment = current
             } catch {
-                guard !Task.isCancelled, self?.attachment?.id == current.id else { return }
+                guard !Task.isCancelled else { return }
                 current.state = .failed(
                     (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                 )
-                self?.attachment = current
+            }
+            if let index = self?.attachments.firstIndex(where: { $0.id == id }) {
+                self?.attachments[index] = current
             }
         }
     }
 
-    func removeAttachment() {
-        uploadTask?.cancel()
-        uploadTask = nil
-        attachment = nil
+    func removeAttachment(_ id: UUID) {
+        uploadTasks[id]?.cancel()
+        uploadTasks[id] = nil
+        attachments.removeAll { $0.id == id }
     }
+
+    var isUploading: Bool { attachments.contains { $0.isUploading } }
 
     private enum AttachError: LocalizedError {
         case tooLarge(Int)
@@ -621,13 +630,11 @@ final class MobileAgentChatModel: ObservableObject {
     }
 
     func sendPrompt(_ text: String) {
-        if attachment?.isUploading == true { return }
-        let sentAttachment = attachment
-        let full = AttachmentUpload.promptText(
-            message: text, paths: sentAttachment?.path.map { [$0] } ?? []
-        )
+        if isUploading { return }
+        let sentAttachments = attachments
+        let full = AttachmentUpload.promptText(message: text, paths: sentAttachments.compactMap(\.path))
         guard !full.isEmpty else { return }
-        attachment = nil
+        attachments = []
         outgoingSince[full] = items.reduce(0) { count, item in
             if case .user = item.content { return count + 1 }
             return count
@@ -643,7 +650,7 @@ final class MobileAgentChatModel: ObservableObject {
             } catch {
                 outgoing.removeAll { $0 == full }
                 outgoingSince[full] = nil
-                if attachment == nil { attachment = sentAttachment }
+                if attachments.isEmpty { attachments = sentAttachments }
                 notice = (error as? LocalizedError)?.errorDescription
                     ?? String(localized: "Couldn't send the message.")
             }

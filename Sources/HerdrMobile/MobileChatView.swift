@@ -103,7 +103,7 @@ struct MobileChatView: View {
     @FocusState private var composerFocused: Bool
     @State private var pickingDocument = false
     @State private var pickingPhoto = false
-    @State private var photoItem: PhotosPickerItem?
+    @State private var photoItems: [PhotosPickerItem] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -250,14 +250,22 @@ struct MobileChatView: View {
     }
 
     private var canSend: Bool {
-        if model.attachment?.isUploading == true { return false }
-        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.attachment?.path != nil
+        if model.isUploading { return false }
+        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || model.attachments.contains { $0.path != nil }
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let attachment = model.attachment {
-                AttachmentChip(attachment: attachment, remove: model.removeAttachment)
+            if !model.attachments.isEmpty {
+                ScrollView {
+                    VStack(spacing: 6) {
+                        ForEach(model.attachments) { attachment in
+                            AttachmentChip(attachment: attachment, remove: { model.removeAttachment(attachment.id) })
+                        }
+                    }
+                }
+                .frame(maxHeight: min(CGFloat(model.attachments.count) * 46, 140))
             }
             composerRow
         }
@@ -265,14 +273,16 @@ struct MobileChatView: View {
         .padding(.top, 8)
         .padding(.bottom, 8)
         .background(.bar)
-        .fileImporter(isPresented: $pickingDocument, allowedContentTypes: [.pdf]) { result in
-            if case .success(let url) = result { model.attach(fileAt: url) }
+        .fileImporter(isPresented: $pickingDocument, allowedContentTypes: [.pdf],
+                      allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result { urls.forEach { model.attach(fileAt: $0) } }
         }
-        .photosPicker(isPresented: $pickingPhoto, selection: $photoItem, matching: .images)
-        .onChange(of: photoItem) { _, item in
-            guard let item else { return }
-            model.attach(photo: item)
-            photoItem = nil
+        .photosPicker(isPresented: $pickingPhoto, selection: $photoItems,
+                      maxSelectionCount: MobileAgentChatModel.maxAttachments, matching: .images)
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            items.forEach { model.attach(photo: $0) }
+            photoItems = []
         }
     }
 
