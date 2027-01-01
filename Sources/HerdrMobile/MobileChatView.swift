@@ -109,6 +109,8 @@ struct MobileChatView: View {
     @State private var pinnedTurn = false
     @State private var viewportHeight: CGFloat = 0
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    @State private var nearEnd = true
+    @State private var followEnd = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -247,8 +249,20 @@ struct MobileChatView: View {
             .padding(.vertical, 12)
         }
         .scrollPosition($scrollPosition)
-        // Follows the end as the chat grows, except once a question is pinned to the top.
-        .defaultScrollAnchor(pinnedTurn ? .top : .bottom)
+        // Opens at the end, then the position only changes when the user or a send moves it:
+        // the keyboard going away must not shift the line at the top of the screen.
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.top, for: .sizeChanges)
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 60
+        } action: { _, near in nearEnd = near }
+        .onScrollPhaseChange { _, phase in
+            if phase == .idle { followEnd = nearEnd }
+        }
+        // New messages follow along only while the reader is at the end and no question is pinned.
+        .onChange(of: model.items.count) { _, _ in
+            if followEnd && !pinnedTurn { scrollPosition.scrollTo(edge: .bottom) }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
         .scrollDismissesKeyboard(.interactively)
         // Simultaneous, so taps still reach choice buttons and text selection.
