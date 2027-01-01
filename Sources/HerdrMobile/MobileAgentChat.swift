@@ -80,7 +80,8 @@ final class MobileAgentChatModel: ObservableObject {
     /// Showing the cached chat while the newer part is still being read.
     @Published private(set) var isCatchingUp = false
 
-    enum ScrollEdge { case top, bottom }
+    /// `question`: a message was just sent; put it at the top with the reply below it.
+    enum ScrollEdge { case top, bottom, question }
     struct ScrollRequest: Equatable { let edge: ScrollEdge; let serial: Int }
     /// Set by tapping the session's name: top first, then the end, alternating.
     @Published private(set) var scrollRequest: ScrollRequest?
@@ -640,6 +641,7 @@ final class MobileAgentChatModel: ObservableObject {
             return count
         }
         outgoing.append(full)
+        scrollRequest = ScrollRequest(edge: .question, serial: (scrollRequest?.serial ?? 0) + 1)
         Task {
             do {
                 _ = try await transport.request(

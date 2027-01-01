@@ -104,6 +104,11 @@ struct MobileChatView: View {
     @State private var pickingDocument = false
     @State private var pickingPhoto = false
     @State private var photoItems: [PhotosPickerItem] = []
+    /// A message was sent in this view: the last turn gets a screenful of room, so the
+    /// question can sit at the top with the reply below instead of chasing the bottom.
+    @State private var pinnedTurn = false
+    @State private var viewportHeight: CGFloat = 0
+    @State private var scrollPosition = ScrollPosition(edge: .bottom)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -168,8 +173,19 @@ struct MobileChatView: View {
             transcriptScroll
                 .onChange(of: model.scrollRequest) { _, request in
                     guard let request else { return }
-                    proxy.scrollTo(request.edge == .top ? "chat-top" : "chat-bottom",
-                                   anchor: request.edge == .top ? .top : .bottom)
+                    switch request.edge {
+                    case .top: scrollPosition.scrollTo(edge: .top)
+                    case .bottom: scrollPosition.scrollTo(edge: .bottom)
+                    case .question:
+                        pinnedTurn = true
+                        // Once the room under the question exists, and again after layout settles.
+                        Task { @MainActor in
+                            await Task.yield()
+                            proxy.scrollTo("turn", anchor: .top)
+                            try? await Task.sleep(for: .milliseconds(250))
+                            proxy.scrollTo("turn", anchor: .top)
+                        }
+                    }
                 }
         }
         .overlay(alignment: .top) {
@@ -188,10 +204,18 @@ struct MobileChatView: View {
         .animation(.default, value: model.isCatchingUp)
     }
 
+    /// Where the last turn starts: its question, or (while one is being sent) the end.
+    private var turnStart: Int {
+        if !model.outgoing.isEmpty { return model.items.count }
+        return model.items.lastIndex { item in
+            if case .user = item.content { return true }
+            return false
+        } ?? model.items.count
+    }
+
     private var transcriptScroll: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
-                Color.clear.frame(height: 0).id("chat-top")
                 if model.items.isEmpty && model.outgoing.isEmpty {
                     Text(String(localized: "No messages yet. Send the agent a prompt below."))
                         .font(.callout)
@@ -199,19 +223,33 @@ struct MobileChatView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 40)
                 }
-                ForEach(model.items) { item in
+                let split = turnStart
+                ForEach(model.items[..<split]) { item in
                     ChatRow(item: item, agentName: model.kind?.displayName ?? "")
                         .id(item.id)
                 }
-                ForEach(Array(model.outgoing.enumerated()), id: \.offset) { _, text in
-                    UserBubble(text: text, attachments: 0, sending: true)
+                // The last question and what follows it: with room for a screenful once a
+                // message was sent here, so scrolling to it puts the question at the top.
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(model.items[split...]) { item in
+                        ChatRow(item: item, agentName: model.kind?.displayName ?? "")
+                            .id(item.id)
+                    }
+                    ForEach(Array(model.outgoing.enumerated()), id: \.offset) { _, text in
+                        UserBubble(text: text, attachments: 0, sending: true)
+                    }
                 }
-                Color.clear.frame(height: 0).id("chat-bottom")
+                .frame(maxWidth: .infinity, minHeight: pinnedTurn ? max(0, viewportHeight - 24) : 0,
+                       alignment: .topLeading)
+                .id("turn")
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
         }
-        .defaultScrollAnchor(.bottom)
+        .scrollPosition($scrollPosition)
+        // Follows the end as the chat grows, except once a question is pinned to the top.
+        .defaultScrollAnchor(pinnedTurn ? .top : .bottom)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
         .scrollDismissesKeyboard(.interactively)
         // Simultaneous, so taps still reach choice buttons and text selection.
         .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
